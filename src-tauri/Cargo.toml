@@ -1,6 +1,6 @@
 [package]
 name = "wreader-lib"
-version = "0.1.0"
+version = "0.1.1"
 description = "Lightweight Windows TXT novel reader built with Tauri 2"
 authors = ["Reader"]
 edition = "2021"
