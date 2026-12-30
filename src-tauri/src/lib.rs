@@ -651,7 +651,11 @@ fn run_download(url: &str, final_path: PathBuf, state: &SharedDownload) -> Resul
             let start = i as u64 * chunk;
             let end = if i == threads - 1 { total - 1 } else { (i as u64 + 1) * chunk - 1 };
             let url = url.to_string();
-            let file = file.try_clone().map_err(|e| format!("无法打开文件: {e}"))?;
+            // Windows 上 try_clone 共享文件指针，多线程 seek+write 会互相覆盖，需各自打开句柄
+            let file = fs::OpenOptions::new()
+                .write(true)
+                .open(&tmp)
+                .map_err(|e| format!("无法打开文件: {e}"))?;
             let done = Arc::clone(&done);
             handles.push(std::thread::spawn(move || {
                 download_chunk(&url, start, end, &file, &done)
