@@ -1,0 +1,42 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "WReader",
+  "version": "0.1.0",
+  "identifier": "com.reader.wreader",
+  "build": {
+    "frontendDist": "../ui"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "WReader",
+        "width": 1000,
+        "height": 720,
+        "minWidth": 480,
+        "minHeight": 400,
+        "center": true,
+        "resizable": true,
+        "visible": false,
+        "decorations": false,
+        "backgroundColor": "#1e1e1e"
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data: blob:"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "useLocalToolsDir": true,
+    "icon": ["icons/icon.ico", "icons/icon.png"],
+    "shortDescription": "Lightweight TXT novel reader",
+    "windows": {
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper",
+        "silent": true
+      }
+    }
+  }
+}

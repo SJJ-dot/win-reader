@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>WReader</title>
+  <link rel="stylesheet" href="./styles.css">
+  <script src="./app.js" defer></script>
+</head>
+<body>
+  <div id="app">
+    <header class="toolbar" data-tauri-drag-region>
+      <div class="toolbar-group">
+        <button id="btn-toc" class="tool-btn icon-only" title="目录 (Ctrl+B)" aria-label="目录">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
+        </button>
+        <button id="btn-open" class="tool-btn icon-only" title="打开 TXT (Ctrl+O)" aria-label="打开 TXT">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+        </button>
+      </div>
+
+      <div class="toolbar-group titlebar-tools">
+        <span class="divider"></span>
+        <button id="btn-font-dec" class="tool-btn icon-only" title="减小字号 (Ctrl+-)" aria-label="减小字号">A-</button>
+        <button id="btn-font-inc" class="tool-btn icon-only" title="增大字号 (Ctrl+=)" aria-label="增大字号">A+</button>
+        <span class="divider"></span>
+        <button id="btn-prev" class="tool-btn icon-only" title="上一章 (←)" aria-label="上一章">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+        </button>
+        <button id="btn-next" class="tool-btn icon-only" title="下一章 (→)" aria-label="下一章">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>
+        </button>
+        <button id="btn-mode" class="tool-btn icon-only" title="切换深色 / 浅色" aria-label="切换深色浅色">☾</button>
+        <button id="btn-theme" class="tool-btn icon-only" title="主题与排版设置" aria-label="主题设置">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+        </button>
+      </div>
+
+      <div class="win-controls">
+        <button id="btn-min" class="win-btn" title="最小化" aria-label="最小化">&#x2500;</button>
+        <button id="btn-max" class="win-btn" title="最大化 / 还原" aria-label="最大化">&#x25a1;</button>
+        <button id="btn-close" class="win-btn close" title="关闭" aria-label="关闭">&#x2715;</button>
+      </div>
+    </header>
+
+    <div class="workspace">
+      <aside id="toc-panel" class="toc-panel" hidden>
+        <div class="panel-header">
+          <strong>目录</strong>
+          <span id="toc-count" class="muted"></span>
+        </div>
+        <div class="toc-search">
+          <input id="toc-filter" type="search" placeholder="筛选章节…" autocomplete="off">
+        </div>
+        <div id="toc-list" class="toc-list" role="list"></div>
+      </aside>
+
+      <main id="reader" class="reader" tabindex="0">
+        <div id="vscrollbar" class="vscrollbar"><div id="vscroll-thumb" class="vscroll-thumb"></div></div>
+        <div id="empty-state" class="empty-state">
+          <div class="empty-icon">W</div>
+          <h2>打开 TXT 小说开始阅读</h2>
+          <p>支持 UTF-8 / UTF-16 / GBK(GB18030) 编码，自动解析章节目录</p>
+          <button id="btn-empty-open" class="cta-btn">选择 TXT 文件</button>
+          <p class="muted small">也可以直接把 .txt 文件拖进窗口</p>
+        </div>
+        <article id="chapter" class="chapter">
+          <h1 id="chapter-title" class="chapter-title"></h1>
+          <div id="chapter-body" class="chapter-body"></div>
+          <div class="chapter-end">
+            <button id="btn-bottom-prev" class="nav-btn">← 上一章</button>
+            <button id="btn-bottom-next" class="nav-btn">下一章 →</button>
+          </div>
+        </article>
+      </main>
+
+      <aside id="settings-panel" class="settings-panel" hidden>
+        <div class="panel-header">
+          <strong>主题与排版</strong>
+          <button id="btn-settings-close" class="close-btn" aria-label="关闭">×</button>
+        </div>
+        <div class="settings-scroll">
+          <section class="settings-section">
+            <h3>预设主题</h3>
+            <div id="preset-list" class="preset-list"></div>
+          </section>
+
+          <section class="settings-section">
+            <h3>自定义配色</h3>
+            <div class="color-grid">
+              <label>背景色 <input id="color-bg" type="color"></label>
+              <label>文字色 <input id="color-fg" type="color"></label>
+              <label>工具栏 <input id="color-toolbar" type="color"></label>
+              <label>强调色 <input id="color-accent" type="color"></label>
+              <label>次要文字 <input id="color-muted" type="color"></label>
+            </div>
+            <p class="muted small">修改任意颜色会自动保存为自定义主题</p>
+          </section>
+
+          <section class="settings-section">
+            <h3>排版</h3>
+            <label class="field">
+              <span>字号 <em id="val-font">20 px</em></span>
+              <input id="range-font" type="range" min="12" max="48" step="1">
+            </label>
+            <label class="field">
+              <span>行距 <em id="val-line">1.8</em></span>
+              <input id="range-line" type="range" min="1.2" max="2.6" step="0.1">
+            </label>
+            <label class="field">
+              <span>段间距 <em id="val-gap">12 px</em></span>
+              <input id="range-gap" type="range" min="0" max="40" step="2">
+            </label>
+            <label class="field">
+              <span>字间距 <em id="val-spacing">0.02 em</em></span>
+              <input id="range-spacing" type="range" min="-0.05" max="0.5" step="0.01">
+            </label>
+            <label class="field">
+              <span>正文宽度 <em id="val-width">860 px</em></span>
+              <input id="range-width" type="range" min="480" max="1400" step="20">
+            </label>
+            <label class="field">
+              <span>页边距 <em id="val-pad">8 px</em></span>
+              <input id="range-pad" type="range" min="0" max="48" step="2">
+            </label>
+            <label class="field">
+              <span>字体</span>
+              <select id="select-font"></select>
+            </label>
+          </section>
+
+          <section class="settings-section">
+            <h3>配置文件</h3>
+            <p id="config-path" class="muted small"></p>
+            <div class="config-actions">
+              <button id="btn-config-dir" class="reset-btn">更改保存位置…</button>
+              <button id="btn-config-reset" class="reset-btn">恢复默认</button>
+            </div>
+            <p class="muted small">默认保存在程序同目录（便携模式）</p>
+          </section>
+
+          <section class="settings-section">
+            <h3>关于</h3>
+            <p class="muted small">当前版本 <em id="val-version"></em></p>
+            <div class="config-actions">
+              <button id="btn-check-update" class="reset-btn">检测更新</button>
+              <button id="btn-open-release" class="reset-btn" hidden>打开下载页</button>
+            </div>
+            <p id="update-status" class="muted small"></p>
+            <p class="muted small">开源地址：<span id="btn-open-repo" class="link" title="在浏览器中打开">github.com/SJJ-dot/win-reader</span></p>
+          </section>
+
+          <section class="settings-section">
+            <button id="btn-reset" class="reset-btn">恢复默认设置</button>
+          </section>
+        </div>
+      </aside>
+    </div>
+
+    <footer class="statusbar">
+      <div id="progress-track" class="progress-track"><div id="progress-fill" class="progress-fill"></div></div>
+      <div class="statusbar-row">
+        <span id="status-book">未打开书籍</span>
+        <span class="spacer"></span>
+        <span id="status-chapter"></span>
+        <span id="status-encoding" class="muted"></span>
+        <span id="status-font" class="muted"></span>
+        <span id="status-percent" class="muted"></span>
+      </div>
+    </footer>
+  </div>
+  <div id="toast" class="toast" hidden></div>
+  <div id="drop-mask" class="drop-mask" hidden><div>松开以打开 TXT 文件</div></div>
+  <div id="update-dialog" class="update-dialog" hidden>
+    <div class="update-card">
+      <h3>发现新版本</h3>
+      <p id="update-text" class="update-text"></p>
+      <p id="update-notes" class="update-text muted" hidden></p>
+      <p id="update-progress-row" class="update-text muted" hidden></p>
+      <div class="config-actions">
+        <button id="btn-update-download" class="reset-btn">立即下载</button>
+        <button id="btn-update-later" class="reset-btn">稍后再说</button>
+      </div>
+    </div>
+  </div>
+</body>
+</html>
