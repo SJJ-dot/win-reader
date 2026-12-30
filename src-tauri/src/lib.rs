@@ -428,7 +428,8 @@ fn http_agent() -> ureq::Agent {
                 .build(),
         )
         .build()
-        .into()
+        .into();
+    agent
 }
 
 fn fetch_update_info(current: &str) -> Result<UpdateInfo, String> {
