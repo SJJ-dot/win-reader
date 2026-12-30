@@ -420,6 +420,17 @@ fn parse_atom(text: &str) -> Option<(String, String)> {
     Some((title, link))
 }
 
+fn http_agent() -> ureq::Agent {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .tls_config(
+            ureq::tls::TlsConfig::builder()
+                .provider(ureq::tls::TlsProvider::NativeTls)
+                .build(),
+        )
+        .build()
+        .into()
+}
+
 fn fetch_update_info(current: &str) -> Result<UpdateInfo, String> {
     let mut tag = None;
     let mut html_url = None;
@@ -428,7 +439,7 @@ fn fetch_update_info(current: &str) -> Result<UpdateInfo, String> {
 
     // GitHub API（匿名请求有限流）
     let api = format!("https://api.github.com/repos/{GITHUB_REPO}/releases/latest");
-    if let Ok(mut resp) = ureq::get(&api)
+    if let Ok(mut resp) = http_agent().get(&api)
         .header("User-Agent", "WReader")
         .header("Accept", "application/vnd.github+json")
         .call()
@@ -464,7 +475,7 @@ fn fetch_update_info(current: &str) -> Result<UpdateInfo, String> {
     // 回退：Releases Atom 源（无 API 配额限制）
     if tag.is_none() {
         let atom = format!("https://github.com/{GITHUB_REPO}/releases.atom");
-        if let Ok(mut resp) = ureq::get(&atom).header("User-Agent", "WReader").call() {
+        if let Ok(mut resp) = http_agent().get(&atom).header("User-Agent", "WReader").call() {
             if let Ok(text) = resp.body_mut().read_to_string() {
                 if let Some((t, link)) = parse_atom(&text) {
                     tag = Some(t);
@@ -557,7 +568,7 @@ pub struct DownloadProgress {
 
 /// 探测服务器是否支持 Range；支持则返回总字节数
 fn probe_range(url: &str) -> Option<u64> {
-    let resp = ureq::get(url)
+    let resp = http_agent().get(url)
         .header("User-Agent", "WReader")
         .header("Range", "bytes=0-0")
         .call()
@@ -582,7 +593,7 @@ fn download_chunk(
     file: &fs::File,
     done: &AtomicU64,
 ) -> Result<(), String> {
-    let mut resp = ureq::get(url)
+    let mut resp = http_agent().get(url)
         .header("User-Agent", "WReader")
         .header("Range", &format!("bytes={start}-{end}"))
         .call()
@@ -658,7 +669,7 @@ fn run_download(url: &str, final_path: PathBuf, state: &SharedDownload) -> Resul
         set_progress(state, total);
     } else {
         // 单线程下载
-        let mut resp = ureq::get(url)
+        let mut resp = http_agent().get(url)
             .header("User-Agent", "WReader")
             .call()
             .map_err(|e| format!("下载请求失败: {e}"))?;
