@@ -444,11 +444,23 @@
     scheduleConfigSave();
   }
 
+  function syncMaxButton(maximized) {
+    el.btnMax.textContent = maximized ? '❐' : '□';
+    el.btnMax.title = maximized ? '还原' : '最大化';
+    el.btnMax.setAttribute('aria-label', maximized ? '还原' : '最大化');
+  }
+  window.__syncMaxButton = syncMaxButton;
+
   function bindEvents() {
     const winCmd = (cmd) => invoke(`plugin:window|${cmd}`, { label: 'main' }).catch(() => {});
     el.btnMin.addEventListener('click', () => winCmd('minimize'));
-    el.btnMax.addEventListener('click', () => winCmd('toggle_maximize'));
+    el.btnMax.addEventListener('click', async () => {
+      await winCmd('toggle_maximize');
+      const maximized = await invoke('plugin:window|is_maximized', { label: 'main' }).catch(() => false);
+      syncMaxButton(maximized);
+    });
     el.btnClose.addEventListener('click', () => winCmd('close'));
+    invoke('plugin:window|is_maximized', { label: 'main' }).then(syncMaxButton).catch(() => {});
 
     el.btnOpen.addEventListener('click', openFileDialog);
     el.btnEmptyOpen.addEventListener('click', openFileDialog);

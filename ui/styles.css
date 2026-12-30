@@ -117,6 +117,20 @@ html, body {
   stroke-linejoin: round;
 }
 
+@media (max-width: 520px) {
+  .toolbar { gap: 4px; padding-left: 6px; }
+  .divider { margin: 0 2px; }
+  .tool-btn.icon-only { min-width: 24px; padding: 0 3px; }
+  .tool-btn svg { width: 14px; height: 14px; }
+  .win-btn { width: 32px; }
+}
+
+@media (max-width: 420px) {
+  .toolbar { gap: 2px; padding-left: 4px; }
+  .divider { display: none; }
+  .win-btn { width: 28px; }
+}
+
 .workspace {
   display: flex;
   flex: 1;

@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -353,7 +353,7 @@ fn restore_window_bounds(app: &AppHandle) {
                 if let Some(b) = cfg.window {
                     if b.maximized {
                         let _ = win.maximize();
-                    } else if b.width >= 480 && b.height >= 400 {
+                    } else if b.width >= 420 && b.height >= 280 {
                         let _ = win.set_position(tauri::PhysicalPosition::new(b.x, b.y));
                         let _ = win.set_size(tauri::PhysicalSize::new(b.width, b.height));
                     }
@@ -823,8 +823,20 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            if let tauri::WindowEvent::CloseRequested { .. } = event {
-                save_window_bounds(window.app_handle());
+            match event {
+                tauri::WindowEvent::Resized(_) => {
+                    static LAST_MAXIMIZED: AtomicBool = AtomicBool::new(false);
+                    let maximized = window.is_maximized().unwrap_or(false);
+                    if LAST_MAXIMIZED.swap(maximized, Ordering::SeqCst) != maximized {
+                        if let Some(wv) = window.app_handle().get_webview_window("main") {
+                            let _ = wv.eval(format!("window.__syncMaxButton?.({});", maximized));
+                        }
+                    }
+                }
+                tauri::WindowEvent::CloseRequested { .. } => {
+                    save_window_bounds(window.app_handle());
+                }
+                _ => {}
             }
         })
         .invoke_handler(tauri::generate_handler![
