@@ -39,6 +39,10 @@
     chapter: $('chapter'), chapterTitle: $('chapter-title'), chapterBody: $('chapter-body'),
     btnBottomPrev: $('btn-bottom-prev'), btnBottomNext: $('btn-bottom-next'),
     settingsPanel: $('settings-panel'), btnSettingsClose: $('btn-settings-close'),
+    bsImportFile: $('bs-import-file'), btnBsImport: $('btn-bs-import'),
+    bsList: $('bs-list'), bsTestSource: $('bs-test-source'),
+    bsTestKeyword: $('bs-test-keyword'), btnBsTest: $('btn-bs-test'),
+    bsTestOutput: $('bs-test-output'),
     presetList: $('preset-list'), colorBg: $('color-bg'), colorFg: $('color-fg'),
     colorToolbar: $('color-toolbar'), colorAccent: $('color-accent'), colorMuted: $('color-muted'),
     rangeFont: $('range-font'), valFont: $('val-font'), rangeLine: $('range-line'), valLine: $('val-line'),
@@ -83,6 +87,8 @@
     progressTimer: null,
     toastTimer: null,
     statusRaf: 0,
+    bsTestResults: null,
+    bsLoading: false,
   };
 
   function showToast(message) {
@@ -451,6 +457,69 @@
   }
   window.__syncMaxButton = syncMaxButton;
 
+  async function refreshBookSources() {
+    try {
+      const sources = await invoke('bs_list');
+      el.bsList.innerHTML = '';
+      el.bsTestSource.innerHTML = '';
+      const enabled = sources.filter((s) => s.enable);
+      if (enabled.length === 0) {
+        const opt = document.createElement('option');
+        opt.value = '';
+        opt.textContent = '（无可用书源）';
+        el.bsTestSource.appendChild(opt);
+      } else {
+        for (const s of enabled) {
+          const opt = document.createElement('option');
+          opt.value = s.name;
+          opt.textContent = s.name;
+          el.bsTestSource.appendChild(opt);
+        }
+      }
+      for (const s of sources) {
+        const li = document.createElement('li');
+        const checkbox = document.createElement('input');
+        checkbox.type = 'checkbox';
+        checkbox.checked = s.enable;
+        checkbox.addEventListener('change', async () => {
+          try {
+            await invoke('bs_toggle', { name: s.name, enable: checkbox.checked });
+            refreshBookSources();
+          } catch (err) {
+            showToast(`切换书源失败: ${err}`);
+          }
+        });
+        const label = document.createElement('span');
+        label.className = 'bs-name';
+        label.textContent = `${s.name}（v${s.version}）`;
+        const del = document.createElement('button');
+        del.className = 'bs-del';
+        del.textContent = '删除';
+        del.addEventListener('click', async () => {
+          try {
+            await invoke('bs_delete', { name: s.name });
+            showToast(`已删除书源: ${s.name}`);
+            refreshBookSources();
+          } catch (err) {
+            showToast(`删除失败: ${err}`);
+          }
+        });
+        li.appendChild(checkbox);
+        li.appendChild(label);
+        li.appendChild(del);
+        el.bsList.appendChild(li);
+      }
+      if (sources.length === 0) {
+        const li = document.createElement('li');
+        li.className = 'muted';
+        li.textContent = '暂无书源，请先导入书源 JSON';
+        el.bsList.appendChild(li);
+      }
+    } catch (err) {
+      showToast(`加载书源列表失败: ${err}`);
+    }
+  }
+
   function bindEvents() {
     const winCmd = (cmd) => invoke(`plugin:window|${cmd}`, { label: 'main' }).catch(() => {});
     el.btnMin.addEventListener('click', () => winCmd('minimize'));
@@ -475,10 +544,85 @@
     el.btnTheme.addEventListener('click', () => {
       el.settingsPanel.hidden = !el.settingsPanel.hidden;
       el.btnTheme.classList.toggle('active', !el.settingsPanel.hidden);
+      if (!el.settingsPanel.hidden) refreshBookSources();
     });
     el.btnSettingsClose.addEventListener('click', () => {
       el.settingsPanel.hidden = true;
       el.btnTheme.classList.remove('active');
+    });
+
+    el.btnBsImport.addEventListener('click', () => el.bsImportFile.click());
+    el.bsImportFile.addEventListener('change', async () => {
+      const file = el.bsImportFile.files && el.bsImportFile.files[0];
+      if (!file) return;
+      try {
+        const text = await file.text();
+        const summary = await invoke('bs_import_json', { text });
+        showToast(`书源导入完成：新增 ${summary.added}，更新 ${summary.updated}，移除 ${summary.removed}，共 ${summary.total} 个`);
+        refreshBookSources();
+      } catch (err) {
+        showToast(`书源导入失败: ${err}`);
+      } finally {
+        el.bsImportFile.value = '';
+      }
+    });
+
+    el.btnBsTest.addEventListener('click', async () => {
+      const source = el.bsTestSource.value;
+      const keyword = el.bsTestKeyword.value.trim();
+      if (!source) { showToast('请先导入书源'); return; }
+      if (!keyword) { showToast('请输入测试关键词'); return; }
+      el.bsTestOutput.hidden = false;
+      el.bsTestOutput.textContent = '搜索中…';
+      try {
+        const results = JSON.parse(await invoke('bs_call', {
+          params: { source, func: 'search', param: keyword }
+        }));
+        if (!Array.isArray(results) || results.length === 0) {
+          state.bsTestResults = [];
+          el.bsTestOutput.textContent = '搜索结果为空（0 条）';
+          return;
+        }
+        state.bsTestResults = results;
+        el.bsTestOutput.textContent = `搜索到 ${results.length} 条，点击结果加载详情与首章内容：\n` +
+          results.map((r, i) => `${i + 1}. ${r.bookTitle}（${r.bookAuthor || '未知作者'}）`).join('\n');
+      } catch (err) {
+        state.bsTestResults = [];
+        el.bsTestOutput.textContent = `搜索失败: ${err}`;
+      }
+    });
+
+    el.bsTestOutput.addEventListener('click', async (e) => {
+      const match = e.target.textContent && e.target.textContent.match(/^(\d+)\./);
+      if (!match || !state.bsTestResults) return;
+      const idx = Number(match[1]) - 1;
+      const book = state.bsTestResults[idx];
+      if (!book || state.bsLoading) return;
+      const source = el.bsTestSource.value;
+      state.bsLoading = true;
+      try {
+        el.bsTestOutput.textContent = `加载详情: ${book.bookUrl}`;
+        const details = JSON.parse(await invoke('bs_call', {
+          params: { source, func: 'getDetails', param: book.bookUrl }
+        }));
+        const chapters = details.chapterList || [];
+        if (chapters.length === 0) {
+          el.bsTestOutput.textContent = `详情加载成功，但章节列表为空`;
+          return;
+        }
+        el.bsTestOutput.textContent = `《${details.title || book.bookTitle}》 共 ${chapters.length} 章，加载首章内容…`;
+        const content = await invoke('bs_call', {
+          params: { source, func: 'getChapterContent', param: chapters[0].url }
+        });
+        el.bsTestOutput.textContent =
+          `《${details.title || book.bookTitle}》 ${chapters.length} 章\n` +
+          `首章《${chapters[0].title}》内容 ${content.length} 字符：\n` +
+          content.replace(/<[^>]+>/g, '').trim().slice(0, 300) + '…';
+      } catch (err) {
+        el.bsTestOutput.textContent = `加载失败: ${err}`;
+      } finally {
+        state.bsLoading = false;
+      }
     });
 
     el.btnFontDec.addEventListener('click', () => changeFontSize(-2));

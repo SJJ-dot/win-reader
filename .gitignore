@@ -2,4 +2,9 @@
 /src-tauri/gen/
 /.build-tools/
 /build.ps1
+/src-tauri/runtime.zip
 *.log
+/src-tauri/wreader-app.exe
+/src-tauri/launcher/target/
+/booksource-default.json
+/e小说-source.json

@@ -143,6 +143,24 @@
           </section>
 
           <section class="settings-section">
+            <h3>书源管理</h3>
+            <div class="config-actions">
+              <button id="btn-bs-import" class="reset-btn">导入书源 JSON</button>
+              <input id="bs-import-file" type="file" accept=".json,.gzip,.txt" hidden>
+            </div>
+            <ul id="bs-list" class="bs-list"></ul>
+            <div class="field">
+              <span>测试搜索</span>
+              <div class="config-actions">
+                <select id="bs-test-source" class="bs-select"></select>
+                <input id="bs-test-keyword" type="text" placeholder="关键词">
+                <button id="btn-bs-test" class="reset-btn">搜索</button>
+              </div>
+            </div>
+            <pre id="bs-test-output" class="muted small bs-output" hidden></pre>
+          </section>
+
+          <section class="settings-section">
             <h3>关于</h3>
             <p class="muted small">当前版本 <em id="val-version"></em></p>
             <div class="config-actions">

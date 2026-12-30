@@ -11,7 +11,7 @@ name = "wreader_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [[bin]]
-name = "wreader"
+name = "wreader-app"
 path = "src/main.rs"
 
 [build-dependencies]
@@ -29,6 +29,10 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 encoding_rs = "0.8"
 ureq = { version = "3", default-features = false, features = ["json", "gzip", "native-tls"] }
+pyo3 = { version = "0.25", features = ["abi3-py38"] }
+[target.'cfg(windows)'.dependencies]
+webview2-com = "0.39"
+windows = { version = "0.62", features = ["Win32_System_Memory"] }
 
 [profile.release]
 opt-level = "z"

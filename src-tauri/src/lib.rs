@@ -10,7 +10,20 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 use tauri_plugin_dialog::DialogExt;
 
+#[macro_use]
+mod booksource;
+mod browser;
+mod python;
+
+use booksource::{bs_abort, bs_call, bs_delete, bs_import_json, bs_list, bs_source_count, bs_toggle};
+
 const MAX_FILE_SIZE: u64 = 150 * 1024 * 1024;
+
+fn encode_post(data: &str, encoding: &str) -> Result<Vec<u8>, String> {
+    let encoding = encoding_rs::Encoding::for_label(encoding.as_bytes())
+        .unwrap_or(encoding_rs::UTF_8);
+    Ok(encoding.encode(data).0.into_owned())
+}
 const GITHUB_REPO: &str = "SJJ-dot/win-reader";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -171,7 +184,7 @@ fn dir_writable(dir: &PathBuf) -> bool {
 }
 
 /// 解析配置目录：位置指针 > exe 同目录（不可写则回退 app_config_dir）
-fn resolve_config_dir(app: &AppHandle) -> Result<PathBuf, String> {
+pub(crate) fn resolve_config_dir(app: &AppHandle) -> Result<PathBuf, String> {
     if let Some(ptr) = pointer_path(app) {
         if let Ok(text) = fs::read_to_string(&ptr) {
             let dir = PathBuf::from(text.trim());
@@ -528,6 +541,11 @@ async fn check_update(app: AppHandle) -> Result<UpdateInfo, String> {
 }
 
 #[tauri::command]
+fn py_exec_script(script: String, func: String, arg: Option<String>, arg2: Option<String>) -> Result<String, String> {
+    python::exec_script(&script, &func, arg.as_deref(), arg2.as_deref())
+}
+
+#[tauri::command]
 fn app_version(app: AppHandle) -> String {
     app.package_info().version.to_string()
 }
@@ -834,6 +852,12 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .manage(Arc::new(Mutex::new(DownloadState::default())) as SharedDownload)
         .setup(|app| {
+            python::set_browser_bridge(std::sync::Arc::new(
+                crate::browser::WebView2Bridge::new(app.handle().clone()),
+            ));
+            if let Err(e) = python::init_python() {
+                eprintln!("[python] {e}");
+            }
             restore_window_bounds(app.handle());
             cleanup_after_update();
             Ok(())
@@ -856,6 +880,14 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            py_exec_script,
+            bs_list,
+            bs_import_json,
+            bs_toggle,
+            bs_delete,
+            bs_call,
+            bs_abort,
+            bs_source_count,
             pick_txt_file,
             read_txt_file,
             load_config,

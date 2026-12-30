@@ -47,21 +47,44 @@ jobs:
           Set-Content $cargo -Value $text -Encoding utf8 -NoNewline
           Write-Host "版本号已设为 $v"
 
-      - name: Build
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Setup embedded CPython 3.12
+        shell: pwsh
+        run: |
+          uv python install 3.12
+          $py = (uv python find 3.12).Trim()
+          Write-Host "python home: $py"
+          uv pip install --python $py --target "$env:GITHUB_WORKSPACE\site-packages" requests beautifulsoup4 pycryptodome
+          & $py src-tauri/scripts/make_runtime.py --python-home $py `
+            --site-packages "$env:GITHUB_WORKSPACE\site-packages" `
+            --output src-tauri/runtime.zip
+          Add-Content $env:GITHUB_ENV "PYO3_PYTHON=$py"
+
+      - name: Build app
         working-directory: src-tauri
-        run: tauri build
+        shell: pwsh
+        run: cargo build --release --target x86_64-pc-windows-msvc --bin wreader-app
+
+      - name: Assemble single-file launcher
+        shell: pwsh
+        working-directory: src-tauri
+        run: |
+          Copy-Item 'target\x86_64-pc-windows-msvc\release\wreader-app.exe' 'wreader-app.exe' -Force
+          cargo build --release --manifest-path launcher/Cargo.toml
+          Copy-Item 'launcher\target\release\wreader-launcher.exe' 'target\x86_64-pc-windows-msvc\release\wreader.exe' -Force
 
       - name: Collect artifacts
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Path dist -Force | Out-Null
-          Copy-Item src-tauri/target/release/bundle/nsis/*.exe dist/
-          Copy-Item src-tauri/target/release/wreader.exe dist/
+          Copy-Item src-tauri/target/x86_64-pc-windows-msvc/release/wreader.exe dist/
           Get-ChildItem dist | ForEach-Object { Write-Host "$($_.Name) $([math]::Round($_.Length/1KB,1)) KB" }
 
       - name: Upload to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            dist/*.exe
+            dist/wreader.exe
           generate_release_notes: true
