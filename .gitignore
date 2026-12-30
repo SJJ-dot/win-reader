@@ -1,4 +1,5 @@
 /src-tauri/target/
 /src-tauri/gen/
 /.build-tools/
+/build.ps1
 *.log

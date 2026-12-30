@@ -4,6 +4,12 @@
 
 ![技术栈](https://img.shields.io/badge/Tauri-2-blue) ![平台](https://img.shields.io/badge/platform-Windows-lightgrey) ![协议](https://img.shields.io/badge/license-GPL--3.0-green)
 
+## 界面预览
+
+![WReader 主界面](docs/screenshot.png)
+
+无边框窗口，顶部为自绘工具栏（目录、打开 TXT、字号、上一章/下一章、深浅色切换、排版设置、最小化/最大化/关闭），工具栏底边为横向阅读进度条；中间是正文阅读区与上一章/下一章按钮，目录与主题排版面板按需从工具栏展开。
+
 ## 功能特性
 
 - **打开小说**：支持 UTF-8 / UTF-16 / GBK(GB18030) 自动编码探测，支持文件拖放，最大 150 MB
@@ -21,21 +27,6 @@
 
 - `wreader.exe` — 单文件版，双击即用
 - `WReader_x.y.z_x64-setup.exe` — NSIS 安装包
-
-## 从源码构建
-
-依赖：Node.js（仅用于安装 Tauri CLI）、Rust stable、Windows 10/11（自带 MSVC）。
-
-```powershell
-npm i -g @tauri-apps/cli
-cd src-tauri
-tauri build
-```
-
-产物：
-
-- 单文件：`src-tauri/target/release/wreader.exe`
-- 安装包：`src-tauri/target/release/bundle/nsis/WReader_*_x64-setup.exe`
 
 ## 发版 / 自动打包
 

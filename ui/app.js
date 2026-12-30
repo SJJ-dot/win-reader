@@ -45,8 +45,7 @@
     rangeGap: $('range-gap'), valGap: $('val-gap'), rangeSpacing: $('range-spacing'), valSpacing: $('val-spacing'), rangeWidth: $('range-width'), valWidth: $('val-width'),
     rangePad: $('range-pad'), valPad: $('val-pad'),
     selectFont: $('select-font'), btnReset: $('btn-reset'),
-    progressFill: $('progress-fill'), statusBook: $('status-book'), statusChapter: $('status-chapter'),
-    statusEncoding: $('status-encoding'), statusFont: $('status-font'), statusPercent: $('status-percent'),
+    progressFill: $('progress-fill'),
     toast: $('toast'), dropMask: $('drop-mask'),
     btnMin: $('btn-min'), btnMax: $('btn-max'), btnClose: $('btn-close'),
     configPath: $('config-path'), btnConfigDir: $('btn-config-dir'), btnConfigReset: $('btn-config-reset'),
@@ -84,7 +83,6 @@
     progressTimer: null,
     toastTimer: null,
     statusRaf: 0,
-    vscrollTimer: null,
   };
 
   function showToast(message) {
@@ -194,7 +192,6 @@
     for (const btn of el.presetList.querySelectorAll('.preset-btn')) {
       btn.classList.toggle('active', btn.dataset.mode === t.mode);
     }
-    el.statusFont.textContent = `${cfg.fontSize}px`;
   }
 
   function changeFontSize(delta) {
@@ -281,10 +278,6 @@
 
   function updateStatus() {
     if (!state.book) {
-      el.statusBook.textContent = '未打开书籍';
-      el.statusChapter.textContent = '';
-      el.statusEncoding.textContent = '';
-      el.statusPercent.textContent = '';
       el.progressFill.style.width = '0%';
       return;
     }
@@ -292,10 +285,6 @@
     const maxScroll = Math.max(1, el.reader.scrollHeight - el.reader.clientHeight);
     const ratio = Math.min(1, Math.max(0, el.reader.scrollTop / maxScroll));
     const percent = total ? ((state.chapterIndex + ratio) / total) * 100 : 0;
-    el.statusBook.textContent = state.book.title;
-    el.statusChapter.textContent = `第 ${state.chapterIndex + 1} / ${total} 章`;
-    el.statusEncoding.textContent = state.book.encoding;
-    el.statusPercent.textContent = `${percent.toFixed(1)}%`;
     el.progressFill.style.width = `${percent}%`;
     document.title = `${state.book.title} - ${state.chapters[state.chapterIndex].title} - WReader`;
   }
@@ -314,8 +303,6 @@
     el.vscrollThumb.style.height = `${thumbH}px`;
     el.vscrollThumb.style.top = `${Math.round(ratio * (trackH - thumbH))}px`;
     el.vscrollbar.classList.add('show');
-    clearTimeout(state.vscrollTimer);
-    state.vscrollTimer = setTimeout(() => el.vscrollbar.classList.remove('show'), 900);
   }
 
   function showChapter(index, scrollTop = 0, scrollToc = false) {

@@ -41,6 +41,7 @@
         <button id="btn-max" class="win-btn" title="最大化 / 还原" aria-label="最大化">&#x25a1;</button>
         <button id="btn-close" class="win-btn close" title="关闭" aria-label="关闭">&#x2715;</button>
       </div>
+      <div id="progress-track" class="progress-track"><div id="progress-fill" class="progress-fill"></div></div>
     </header>
 
     <div class="workspace">
@@ -55,8 +56,8 @@
         <div id="toc-list" class="toc-list" role="list"></div>
       </aside>
 
+      <div class="reader-wrap">
       <main id="reader" class="reader" tabindex="0">
-        <div id="vscrollbar" class="vscrollbar"><div id="vscroll-thumb" class="vscroll-thumb"></div></div>
         <div id="empty-state" class="empty-state">
           <div class="empty-icon">W</div>
           <h2>打开 TXT 小说开始阅读</h2>
@@ -73,6 +74,8 @@
           </div>
         </article>
       </main>
+      <div id="vscrollbar" class="vscrollbar"><div id="vscroll-thumb" class="vscroll-thumb"></div></div>
+      </div>
 
       <aside id="settings-panel" class="settings-panel" hidden>
         <div class="panel-header">
@@ -157,17 +160,6 @@
       </aside>
     </div>
 
-    <footer class="statusbar">
-      <div id="progress-track" class="progress-track"><div id="progress-fill" class="progress-fill"></div></div>
-      <div class="statusbar-row">
-        <span id="status-book">未打开书籍</span>
-        <span class="spacer"></span>
-        <span id="status-chapter"></span>
-        <span id="status-encoding" class="muted"></span>
-        <span id="status-font" class="muted"></span>
-        <span id="status-percent" class="muted"></span>
-      </div>
-    </footer>
   </div>
   <div id="toast" class="toast" hidden></div>
   <div id="drop-mask" class="drop-mask" hidden><div>松开以打开 TXT 文件</div></div>
