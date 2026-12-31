@@ -119,8 +119,16 @@ pub async fn shelf_add_online(payload: Value) -> Result<Value, String> {
 }
 
 #[tauri::command]
-pub async fn shelf_delete(id: i64) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || db::delete_book(id))
+pub async fn shelf_delete(id: i64) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || parse_value(&db::delete_book(id)?))
+        .await
+        .map_err(|e| format!("任务执行异常: {e}"))?
+}
+
+/// 把指定书籍设为所在书名聚合组的「在读书源」，返回合并了组阅读进度的书籍信息
+#[tauri::command]
+pub async fn shelf_activate_book(id: i64) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || parse_value(&db::activate_book(id)?))
         .await
         .map_err(|e| format!("任务执行异常: {e}"))?
 }

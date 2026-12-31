@@ -29,13 +29,13 @@
   const $ = (id) => document.getElementById(id);
 
   const el = {
-    btnShelf: $('btn-shelf'), btnSearch: $('btn-search'),
+    btnShelf: $('btn-shelf'), btnNetSearch: $('btn-netsearch'), btnSearch: $('btn-search'),
     btnToc: $('btn-toc'), btnOpen: $('btn-open'), btnFontDec: $('btn-font-dec'),
     btnFontInc: $('btn-font-inc'), btnPrev: $('btn-prev'), btnNext: $('btn-next'),
     btnMode: $('btn-mode'), btnTheme: $('btn-theme'),
     tocPanel: $('toc-panel'), tocCount: $('toc-count'), tocFilter: $('toc-filter'), tocList: $('toc-list'),
     btnTocClose: $('btn-toc-close'),
-    shelfPanel: $('shelf-panel'), searchPanel: $('search-panel'),
+    shelfPanel: $('shelf-panel'), searchPanel: $('search-panel'), netSearchPanel: $('netsearch-panel'),
     reader: $('reader'), emptyState: $('empty-state'), btnEmptyOpen: $('btn-empty-open'),
     chapter: $('chapter'), chapterTitle: $('chapter-title'), chapterBody: $('chapter-body'),
     btnBottomPrev: $('btn-bottom-prev'), btnBottomNext: $('btn-bottom-next'),
@@ -149,6 +149,9 @@
         bookId,
         chapter: state.chapterIndex,
         scrollTop: Math.max(0, Math.round(el.reader.scrollTop)),
+      }).then(() => {
+        // 书架面板正打开时同步刷新阅读进度显示
+        if (window.ShelfUI && el.shelfPanel && !el.shelfPanel.hidden) window.ShelfUI.refresh();
       }).catch(() => {});
     }, 500);
   }
@@ -394,8 +397,16 @@
 
   async function openBookById(id, opts = {}) {
     try {
+      // 打开任意版本的书 → 它成为该书名聚合组的「在读书源」
+      await invoke('shelf_activate_book', { id });
+    } catch (err) {
+      showToast(`打开书籍失败: ${err}`);
+      return false;
+    }
+    try {
       const detail = await invoke('shelf_get_book', { id });
       openBookDetail(detail, opts);
+      if (window.ShelfUI) window.ShelfUI.refresh();
       return true;
     } catch (err) {
       showToast(`打开书籍失败: ${err}`);
@@ -471,18 +482,18 @@
     }
   }
 
-  // ==================== 左侧面板（目录 / 书架 / 搜索） ====================
+  // ==================== 左侧面板（目录 / 书架 / 本地搜索 / 网络搜索） ====================
 
   function closeLeftPanel(name) {
-    const panels = { toc: el.tocPanel, shelf: el.shelfPanel, search: el.searchPanel };
-    const btns = { toc: el.btnToc, shelf: el.btnShelf, search: el.btnSearch };
+    const panels = { toc: el.tocPanel, shelf: el.shelfPanel, search: el.searchPanel, netsearch: el.netSearchPanel };
+    const btns = { toc: el.btnToc, shelf: el.btnShelf, search: el.btnSearch, netsearch: el.btnNetSearch };
     if (panels[name]) panels[name].hidden = true;
     if (btns[name]) btns[name].classList.remove('active');
   }
 
   function toggleLeftPanel(name) {
-    const panels = { toc: el.tocPanel, shelf: el.shelfPanel, search: el.searchPanel };
-    const btns = { toc: el.btnToc, shelf: el.btnShelf, search: el.btnSearch };
+    const panels = { toc: el.tocPanel, shelf: el.shelfPanel, search: el.searchPanel, netsearch: el.netSearchPanel };
+    const btns = { toc: el.btnToc, shelf: el.btnShelf, search: el.btnSearch, netsearch: el.btnNetSearch };
     const target = panels[name];
     if (!target) return;
     const willOpen = target.hidden;
@@ -500,6 +511,8 @@
       if (window.ShelfUI) window.ShelfUI.refresh();
     } else if (name === 'search') {
       if (window.SearchUI) window.SearchUI.focus();
+    } else if (name === 'netsearch') {
+      if (window.NetSearchUI) window.NetSearchUI.focus();
     }
   }
 
@@ -575,6 +588,7 @@
     el.btnOpen.addEventListener('click', importTxtDialog);
     el.btnEmptyOpen.addEventListener('click', importTxtDialog);
     el.btnShelf.addEventListener('click', () => toggleLeftPanel('shelf'));
+    el.btnNetSearch.addEventListener('click', () => toggleLeftPanel('netsearch'));
     el.btnSearch.addEventListener('click', () => toggleLeftPanel('search'));
     el.btnToc.addEventListener('click', () => toggleLeftPanel('toc'));
     el.btnTocClose.addEventListener('click', () => closeLeftPanel('toc'));
@@ -763,10 +777,22 @@
 
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
+        if (window.ShelfUI && window.ShelfUI.isModalOpen && window.ShelfUI.isModalOpen()) {
+          window.ShelfUI.closeModals();
+          return;
+        }
         if (window.SourceUI && window.SourceUI.isOpen()) {
           window.SourceUI.close();
           return;
         }
+        // 关闭设置面板与左侧各面板（无论焦点在按钮还是输入框）
+        el.settingsPanel.hidden = true;
+        el.btnTheme.classList.remove('active');
+        closeLeftPanel('toc');
+        closeLeftPanel('shelf');
+        closeLeftPanel('search');
+        closeLeftPanel('netsearch');
+        return;
       }
       const tag = document.activeElement && document.activeElement.tagName;
       const typing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
@@ -774,7 +800,7 @@
         const k = e.key.toLowerCase();
         if (k === 'o') { e.preventDefault(); importTxtDialog(); return; }
         if (k === 'b') { e.preventDefault(); toggleLeftPanel('toc'); return; }
-        if (k === 'f') { e.preventDefault(); toggleLeftPanel('search'); return; }
+        if (k === 'f') { e.preventDefault(); toggleLeftPanel(e.shiftKey ? 'netsearch' : 'search'); return; }
         if (k === '=' || k === '+') { e.preventDefault(); changeFontSize(2); return; }
         if (k === '-' || k === '_') { e.preventDefault(); changeFontSize(-2); return; }
         return;
@@ -782,13 +808,6 @@
       if (typing || !state.book) return;
       if (e.key === 'ArrowLeft') { e.preventDefault(); showChapter(state.chapterIndex - 1, 0, true); }
       else if (e.key === 'ArrowRight') { e.preventDefault(); showChapter(state.chapterIndex + 1, 0, true); }
-      else if (e.key === 'Escape') {
-        el.settingsPanel.hidden = true;
-        el.btnTheme.classList.remove('active');
-        closeLeftPanel('toc');
-        closeLeftPanel('shelf');
-        closeLeftPanel('search');
-      }
     });
 
     let dragDepth = 0;
@@ -822,8 +841,17 @@
         importTxt: importTxtDialog,
         closePanel: closeLeftPanel,
         currentBookId: () => (state.book ? state.book.id : null),
-        onBookRemoved: (id) => {
-          if (state.book && state.book.id === id) {
+        onBookRemoved: (info) => {
+          const ids = info && Array.isArray(info.bookIds) ? info.bookIds : [];
+          const groupKey = info && info.groupKey;
+          if (state.config.lastBookId != null && ids.includes(state.config.lastBookId)) {
+            state.config.lastBookId = null;
+            scheduleConfigSave();
+          }
+          const removedCurrent = state.book && (
+            ids.includes(state.book.id) || (groupKey && state.book.groupKey === groupKey)
+          );
+          if (removedCurrent) {
             state.book = null;
             state.chapters = [];
             state.tocItems = [];
@@ -835,10 +863,6 @@
             el.progressFill.style.width = '0%';
             document.title = 'WReader';
             if (window.SearchUI) window.SearchUI.onBookChanged(null);
-            if (state.config.lastBookId === id) {
-              state.config.lastBookId = null;
-              scheduleConfigSave();
-            }
           }
         },
       });
@@ -849,6 +873,14 @@
         openBook: (id) => openBookById(id),
         openBookAt: (bookId, chapterIdx, keyword) => openBookById(bookId, { chapter: chapterIdx, keyword }),
         closePanel: closeLeftPanel,
+      });
+    }
+    if (window.NetSearchUI) {
+      window.NetSearchUI.init({
+        toast: showToast,
+        openBook: (id) => openBookById(id),
+        closePanel: closeLeftPanel,
+        refreshShelf: () => window.ShelfUI && window.ShelfUI.refresh(),
       });
     }
     if (window.SourceUI) {

@@ -21,8 +21,9 @@ use booksource::{
     bs_toggle,
 };
 use shelf::{
-    import_txt_content, import_txt_path, shelf_add_online, shelf_delete, shelf_get_book,
-    shelf_get_chapter, shelf_list, shelf_save_progress, shelf_search, shelf_update,
+    import_txt_content, import_txt_path, shelf_activate_book, shelf_add_online, shelf_delete,
+    shelf_get_book, shelf_get_chapter, shelf_list, shelf_save_progress, shelf_search,
+    shelf_update,
 };
 
 fn encode_post(data: &str, encoding: &str) -> Result<Vec<u8>, String> {
@@ -877,6 +878,7 @@ pub fn run() {
             shelf_get_book,
             shelf_get_chapter,
             shelf_delete,
+            shelf_activate_book,
             shelf_update,
             shelf_save_progress,
             shelf_search,

@@ -84,8 +84,12 @@ pub fn save_progress(book_id: i64, chapter: i64, scroll: i64) -> Result<(), Stri
     py_ok!("save_progress", book_id, chapter, scroll)
 }
 
-pub fn delete_book(id: i64) -> Result<(), String> {
-    py_ok!("delete_book", id)
+pub fn activate_book(book_id: i64) -> Result<String, String> {
+    py_json!("activate_book", book_id)
+}
+
+pub fn delete_book(id: i64) -> Result<String, String> {
+    py_json!("delete_book", id)
 }
 
 pub fn update_book(id: i64, title: &str, author: &str) -> Result<(), String> {

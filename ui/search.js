@@ -120,7 +120,8 @@
         const bits = [];
         if (b.author) bits.push(b.author);
         bits.push(`${b.chapterCount} 章`);
-        bits.push(b.sourceType === 'online' ? `在线 · ${b.sourceName || '书源'}` : '本地 TXT');
+        bits.push(b.sourceType === 'online' ? `在读书源 · ${b.sourceName || '书源'}` : '本地 TXT');
+        if (Number(b.variantCount) > 1) bits.push(`聚合 ${b.variantCount} 个来源`);
         if (b.lastReadAt) bits.push(`读到第 ${(Number(b.lastChapter) || 0) + 1} 章`);
         meta.textContent = bits.join(' · ');
         item.append(title, meta);
