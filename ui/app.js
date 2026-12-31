@@ -26,23 +26,21 @@
     mono: '等宽字体',
   };
 
-  const CHAPTER_RE = /^[ \t\u3000]*(?:第\s*[0-9零〇一二两三四五六七八九十百千万亿]+\s*[章节回卷集部篇话](?:[ \t\u3000:：.、·\-—].{0,90}|$)|(?:序章|楔子|引子|尾声|终章|后记|前言|番外)(?:[ \t\u3000:：.、·\-—].{0,90}|$))\s*$/;
-
   const $ = (id) => document.getElementById(id);
 
   const el = {
+    btnShelf: $('btn-shelf'), btnSearch: $('btn-search'),
     btnToc: $('btn-toc'), btnOpen: $('btn-open'), btnFontDec: $('btn-font-dec'),
     btnFontInc: $('btn-font-inc'), btnPrev: $('btn-prev'), btnNext: $('btn-next'),
     btnMode: $('btn-mode'), btnTheme: $('btn-theme'),
     tocPanel: $('toc-panel'), tocCount: $('toc-count'), tocFilter: $('toc-filter'), tocList: $('toc-list'),
+    btnTocClose: $('btn-toc-close'),
+    shelfPanel: $('shelf-panel'), searchPanel: $('search-panel'),
     reader: $('reader'), emptyState: $('empty-state'), btnEmptyOpen: $('btn-empty-open'),
     chapter: $('chapter'), chapterTitle: $('chapter-title'), chapterBody: $('chapter-body'),
     btnBottomPrev: $('btn-bottom-prev'), btnBottomNext: $('btn-bottom-next'),
     settingsPanel: $('settings-panel'), btnSettingsClose: $('btn-settings-close'),
-    bsImportFile: $('bs-import-file'), btnBsImport: $('btn-bs-import'),
-    bsList: $('bs-list'), bsTestSource: $('bs-test-source'),
-    bsTestKeyword: $('bs-test-keyword'), btnBsTest: $('btn-bs-test'),
-    bsTestOutput: $('bs-test-output'),
+    bsSummary: $('bs-summary'), btnBsManage: $('btn-bs-manage'),
     presetList: $('preset-list'), colorBg: $('color-bg'), colorFg: $('color-fg'),
     colorToolbar: $('color-toolbar'), colorAccent: $('color-accent'), colorMuted: $('color-muted'),
     rangeFont: $('range-font'), valFont: $('val-font'), rangeLine: $('range-line'), valLine: $('val-line'),
@@ -72,23 +70,21 @@
       maxWidth: 860,
       pagePadding: 8,
       fontFamily: '',
-      lastFile: null,
-      progress: {},
+      lastBookId: null,
     };
   }
 
   const state = {
     config: defaultConfig(),
-    book: null,
-    chapters: [],
+    book: null,          // 当前书籍元信息（来自 SQLite）
+    chapters: [],        // [{ idx, title }]
     chapterIndex: 0,
+    chapterSeq: 0,
     tocItems: [],
     configTimer: null,
     progressTimer: null,
     toastTimer: null,
     statusRaf: 0,
-    bsTestResults: null,
-    bsLoading: false,
   };
 
   function showToast(message) {
@@ -108,6 +104,7 @@
       const n = Number(v);
       return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : def;
     };
+    const lastBookId = Number.isFinite(Number(raw.lastBookId)) && Number(raw.lastBookId) > 0 ? Number(raw.lastBookId) : null;
     return {
       theme: {
         mode: themeRaw.mode || 'dark',
@@ -124,8 +121,7 @@
       maxWidth: Math.round(num(raw.maxWidth, 860, 480, 1400)),
       pagePadding: Math.round(num(raw.pagePadding, 8, 0, 48)),
       fontFamily: Object.prototype.hasOwnProperty.call(FONT_STACKS, raw.fontFamily) ? raw.fontFamily : '',
-      lastFile: typeof raw.lastFile === 'string' ? raw.lastFile : null,
-      progress: raw.progress && typeof raw.progress === 'object' ? raw.progress : {},
+      lastBookId,
     };
   }
 
@@ -144,15 +140,16 @@
   }
 
   function scheduleProgressSave() {
-    if (!state.book || !state.book.path) return;
+    if (!state.book) return;
+    const bookId = state.book.id;
     clearTimeout(state.progressTimer);
     state.progressTimer = setTimeout(() => {
-      state.config.lastFile = state.book.path;
-      state.config.progress[state.book.path] = {
+      if (!state.book || state.book.id !== bookId) return;
+      invoke('shelf_save_progress', {
+        bookId,
         chapter: state.chapterIndex,
-        scrollTop: Math.round(el.reader.scrollTop),
-      };
-      scheduleConfigSave();
+        scrollTop: Math.max(0, Math.round(el.reader.scrollTop)),
+      }).catch(() => {});
     }, 500);
   }
 
@@ -209,47 +206,7 @@
     updateStatus();
   }
 
-  function parseChapters(content, fallbackTitle) {
-    const lines = content.split('\n');
-    const chapters = [];
-    let current = null;
-    for (const raw of lines) {
-      const line = raw.trimEnd();
-      if (CHAPTER_RE.test(line) && line.trim().length <= 100) {
-        current = { title: line.trim(), lines: [] };
-        chapters.push(current);
-      } else {
-        if (!current) {
-          current = { title: fallbackTitle || '正文', lines: [] };
-          chapters.push(current);
-        }
-        current.lines.push(line);
-      }
-    }
-    let result = chapters.map((ch) => ({
-      title: ch.title,
-      text: ch.lines.join('\n').replace(/^\n+|\n+$/g, ''),
-    }));
-    if (!result.length) {
-      result.push({ title: fallbackTitle || '正文', text: content.trim() });
-    }
-    // 相邻章节标题相同且其中一章为空白时，去掉重复的空白章节
-    // （常见于「第X章 xx」标题行连续出现两次：目录行 + 正文标题行）
-    const deduped = [];
-    for (const ch of result) {
-      const prev = deduped[deduped.length - 1];
-      const blank = !ch.text.trim();
-      const prevBlank = prev ? !prev.text.trim() : false;
-      if (prev && prev.title === ch.title && (blank || prevBlank)) {
-        if (prevBlank && !blank) {
-          deduped[deduped.length - 1] = ch;
-        }
-        continue;
-      }
-      deduped.push(ch);
-    }
-    return deduped;
-  }
+  // ==================== 目录 ====================
 
   function renderToc() {
     const frag = document.createDocumentFragment();
@@ -283,7 +240,7 @@
   }
 
   function updateStatus() {
-    if (!state.book) {
+    if (!state.book || !state.chapters.length) {
       el.progressFill.style.width = '0%';
       return;
     }
@@ -292,9 +249,9 @@
     const ratio = Math.min(1, Math.max(0, el.reader.scrollTop / maxScroll));
     const percent = total ? ((state.chapterIndex + ratio) / total) * 100 : 0;
     el.progressFill.style.width = `${percent}%`;
-    document.title = `${state.book.title} - ${state.chapters[state.chapterIndex].title} - WReader`;
+    const chTitle = state.chapters[state.chapterIndex] ? state.chapters[state.chapterIndex].title : '';
+    document.title = `${state.book.title} - ${chTitle} - WReader`;
   }
-
 
   // 覆盖式滚动条：不占内容宽度，滚动时短暂显示
   function updateVScroll() {
@@ -311,22 +268,92 @@
     el.vscrollbar.classList.add('show');
   }
 
-  function showChapter(index, scrollTop = 0, scrollToc = false) {
-    if (!state.book) return;
-    const total = state.chapters.length;
-    state.chapterIndex = Math.min(total - 1, Math.max(0, index));
-    const ch = state.chapters[state.chapterIndex];
-    el.chapterTitle.textContent = ch.title;
+  // ==================== 阅读：章节内容按需从 SQLite 读取 ====================
 
+  function cleanOnlineText(s) {
+    return String(s || '')
+      .replace(/\r\n?/g, '\n')
+      .replace(/<\s*br\s*\/?>/gi, '\n')
+      .replace(/<\/(p|div|h[1-6]|li|tr)>/gi, '\n')
+      .replace(/<[^>]+>/g, '')
+      .replace(/&nbsp;/gi, ' ')
+      .replace(/&emsp;/gi, '\u3000')
+      .replace(/&amp;/gi, '&')
+      .replace(/&lt;/gi, '<')
+      .replace(/&gt;/gi, '>')
+      .replace(/&quot;/gi, '"')
+      .replace(/&#39;|&apos;/gi, "'");
+  }
+
+  function renderChapterBody(content, isError) {
+    let text = String(content || '');
+    if (state.book && state.book.sourceType === 'online' && !isError) text = cleanOnlineText(text);
     const frag = document.createDocumentFragment();
-    for (const line of ch.text.split('\n')) {
+    for (const line of text.split('\n')) {
       const trimmed = line.trimEnd();
       if (!trimmed.trim()) continue;
       const p = document.createElement('p');
       p.textContent = trimmed;
+      if (isError) p.className = 'chapter-error';
+      frag.appendChild(p);
+    }
+    if (!frag.childNodes.length && !isError) {
+      const p = document.createElement('p');
+      p.className = 'muted';
+      p.textContent = '（本章暂无内容）';
       frag.appendChild(p);
     }
     el.chapterBody.replaceChildren(frag);
+  }
+
+  function highlightKeyword(keyword) {
+    const kw = String(keyword || '').trim();
+    if (!kw) return;
+    const lower = kw.toLowerCase();
+    const ps = el.chapterBody.querySelectorAll('p');
+    for (const p of ps) {
+      const text = p.textContent;
+      const idx = text.toLowerCase().indexOf(lower);
+      if (idx < 0) continue;
+      p.textContent = '';
+      const mark = document.createElement('mark');
+      mark.className = 'search-hit';
+      mark.textContent = text.slice(idx, idx + kw.length);
+      p.append(
+        document.createTextNode(text.slice(0, idx)),
+        mark,
+        document.createTextNode(text.slice(idx + kw.length)),
+      );
+      requestAnimationFrame(() => mark.scrollIntoView({ block: 'center' }));
+      break;
+    }
+  }
+
+  async function showChapter(index, scrollTop = 0, scrollToc = false, keyword = '') {
+    if (!state.book) return;
+    const total = state.chapters.length;
+    if (!total) return;
+    const target = Math.min(total - 1, Math.max(0, index));
+    const seq = ++state.chapterSeq;
+    const bookId = state.book.id;
+    let ch = null;
+    let error = null;
+    try {
+      ch = await invoke('shelf_get_chapter', { bookId, idx: target });
+    } catch (err) {
+      error = err;
+    }
+    if (seq !== state.chapterSeq) return;
+    if (!state.book || state.book.id !== bookId) return;
+
+    state.chapterIndex = target;
+    const fallbackTitle = (state.chapters[target] && state.chapters[target].title) || '';
+    el.chapterTitle.textContent = (ch && ch.title) || fallbackTitle;
+    if (error) {
+      renderChapterBody(`章节加载失败：${error}`, true);
+    } else {
+      renderChapterBody(ch ? ch.content : '', false);
+    }
     el.reader.scrollTop = scrollTop;
     requestAnimationFrame(updateVScroll);
 
@@ -343,46 +370,65 @@
     el.btnBottomNext.disabled = el.btnNext.disabled;
     updateStatus();
     scheduleProgressSave();
+    if (keyword && !error) highlightKeyword(keyword);
   }
 
-  function openBook(book) {
+  function openBookDetail(detail, opts = {}) {
+    const book = detail.book;
+    const chapters = Array.isArray(detail.chapters) ? detail.chapters : [];
     state.book = book;
-    state.chapters = parseChapters(book.content, book.title);
+    state.chapters = chapters;
+    state.config.lastBookId = book.id;
+    scheduleConfigSave();
     renderToc();
     el.emptyState.hidden = true;
     el.chapter.hidden = false;
-
-    const saved = book.path ? state.config.progress[book.path] : null;
-    const chapter = saved && Number.isFinite(saved.chapter) ? saved.chapter : 0;
-    const scrollTop = saved && Number.isFinite(saved.scrollTop) ? saved.scrollTop : 0;
-    showChapter(chapter, scrollTop, true);
-    if (book.path) {
-      state.config.lastFile = book.path;
-      scheduleConfigSave();
-    }
+    if (window.SearchUI) window.SearchUI.onBookChanged(book);
+    if (window.ShelfUI) window.ShelfUI.render();
+    const ch = opts.chapter != null ? opts.chapter : (Number(book.lastChapter) || 0);
+    const scrollTop = opts.scrollTop != null
+      ? opts.scrollTop
+      : (opts.chapter != null ? 0 : (Number(book.lastScroll) || 0));
+    showChapter(ch, scrollTop, true, opts.keyword || '');
   }
 
-  async function openFileByPath(path) {
+  async function openBookById(id, opts = {}) {
     try {
-      const book = await invoke('read_txt_file', { path });
-      openBook(book);
+      const detail = await invoke('shelf_get_book', { id });
+      openBookDetail(detail, opts);
+      return true;
     } catch (err) {
-      showToast(`打开失败: ${err}`);
+      showToast(`打开书籍失败: ${err}`);
+      return false;
     }
   }
 
-  async function openFileDialog() {
+  // ==================== 导入本地 TXT 到书架 ====================
+
+  async function importTxtPath(path, openAfter = true) {
+    showToast('正在导入 TXT 并解析章节，请稍候…');
+    try {
+      const meta = await invoke('import_txt_path', { path });
+      if (window.ShelfUI) await window.ShelfUI.refresh();
+      showToast(`已导入《${meta.title}》：共 ${meta.chapterCount} 章`);
+      if (openAfter) await openBookById(meta.id);
+      return meta;
+    } catch (err) {
+      showToast(`导入失败: ${err}`);
+      return null;
+    }
+  }
+
+  async function importTxtDialog() {
     try {
       const path = await invoke('pick_txt_file');
-      if (path) await openFileByPath(path);
+      if (path) await importTxtPath(path, true);
     } catch (err) {
       showToast(`选择文件失败: ${err}`);
     }
   }
 
-  async function decodeDroppedFile(file) {
-    const buf = await file.arrayBuffer();
-    const bytes = new Uint8Array(buf);
+  function decodeDroppedFileBytes(bytes) {
     let content;
     let encoding;
     if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) {
@@ -403,14 +449,61 @@
         encoding = 'GB18030/GBK';
       }
     }
-    return {
-      path: '',
-      title: file.name.replace(/\.txt$/i, ''),
-      content: content.replace(/\r\n?/g, '\n'),
-      encoding,
-      size: file.size,
-    };
+    return { content, encoding };
   }
+
+  async function importDroppedTxt(file) {
+    try {
+      const buf = await file.arrayBuffer();
+      const { content, encoding } = decodeDroppedFileBytes(new Uint8Array(buf));
+      showToast('正在导入 TXT 并解析章节，请稍候…');
+      const meta = await invoke('import_txt_content', {
+        title: file.name.replace(/\.txt$/i, ''),
+        content: content.replace(/\r\n?/g, '\n'),
+        encoding,
+        size: file.size,
+      });
+      if (window.ShelfUI) await window.ShelfUI.refresh();
+      showToast(`已导入《${meta.title}》：共 ${meta.chapterCount} 章`);
+      await openBookById(meta.id);
+    } catch (err) {
+      showToast(`读取拖放文件失败: ${err}`);
+    }
+  }
+
+  // ==================== 左侧面板（目录 / 书架 / 搜索） ====================
+
+  function closeLeftPanel(name) {
+    const panels = { toc: el.tocPanel, shelf: el.shelfPanel, search: el.searchPanel };
+    const btns = { toc: el.btnToc, shelf: el.btnShelf, search: el.btnSearch };
+    if (panels[name]) panels[name].hidden = true;
+    if (btns[name]) btns[name].classList.remove('active');
+  }
+
+  function toggleLeftPanel(name) {
+    const panels = { toc: el.tocPanel, shelf: el.shelfPanel, search: el.searchPanel };
+    const btns = { toc: el.btnToc, shelf: el.btnShelf, search: el.btnSearch };
+    const target = panels[name];
+    if (!target) return;
+    const willOpen = target.hidden;
+    for (const k of Object.keys(panels)) {
+      panels[k].hidden = true;
+      btns[k].classList.remove('active');
+    }
+    if (!willOpen) return;
+    target.hidden = false;
+    btns[name].classList.add('active');
+    if (name === 'toc') {
+      const active = state.tocItems[state.chapterIndex];
+      if (active) active.scrollIntoView({ block: 'nearest' });
+    } else if (name === 'shelf') {
+      if (window.ShelfUI) window.ShelfUI.refresh();
+    } else if (name === 'search') {
+      if (window.SearchUI) window.SearchUI.focus();
+    }
+  }
+
+  // ==================== 设置面板 ====================
 
   function buildSettingsUi() {
     for (const [mode, preset] of Object.entries(PRESETS)) {
@@ -457,66 +550,14 @@
   }
   window.__syncMaxButton = syncMaxButton;
 
-  async function refreshBookSources() {
+  async function refreshBsSummary() {
     try {
-      const sources = await invoke('bs_list');
-      el.bsList.innerHTML = '';
-      el.bsTestSource.innerHTML = '';
-      const enabled = sources.filter((s) => s.enable);
-      if (enabled.length === 0) {
-        const opt = document.createElement('option');
-        opt.value = '';
-        opt.textContent = '（无可用书源）';
-        el.bsTestSource.appendChild(opt);
-      } else {
-        for (const s of enabled) {
-          const opt = document.createElement('option');
-          opt.value = s.name;
-          opt.textContent = s.name;
-          el.bsTestSource.appendChild(opt);
-        }
-      }
-      for (const s of sources) {
-        const li = document.createElement('li');
-        const checkbox = document.createElement('input');
-        checkbox.type = 'checkbox';
-        checkbox.checked = s.enable;
-        checkbox.addEventListener('change', async () => {
-          try {
-            await invoke('bs_toggle', { name: s.name, enable: checkbox.checked });
-            refreshBookSources();
-          } catch (err) {
-            showToast(`切换书源失败: ${err}`);
-          }
-        });
-        const label = document.createElement('span');
-        label.className = 'bs-name';
-        label.textContent = `${s.name}（v${s.version}）`;
-        const del = document.createElement('button');
-        del.className = 'bs-del';
-        del.textContent = '删除';
-        del.addEventListener('click', async () => {
-          try {
-            await invoke('bs_delete', { name: s.name });
-            showToast(`已删除书源: ${s.name}`);
-            refreshBookSources();
-          } catch (err) {
-            showToast(`删除失败: ${err}`);
-          }
-        });
-        li.appendChild(checkbox);
-        li.appendChild(label);
-        li.appendChild(del);
-        el.bsList.appendChild(li);
-      }
-      if (sources.length === 0) {
-        const li = document.createElement('li');
-        li.className = 'muted';
-        li.textContent = '暂无书源，请先导入书源 JSON';
-        el.bsList.appendChild(li);
-      }
+      const list = await invoke('bs_list', {});
+      const total = Array.isArray(list) ? list.length : 0;
+      const enabled = Array.isArray(list) ? list.filter((s) => s.enable).length : 0;
+      el.bsSummary.textContent = total ? `已导入 ${total} 个书源，已启用 ${enabled} 个` : '暂无书源，点击下方按钮导入或新建';
     } catch (err) {
-      showToast(`加载书源列表失败: ${err}`);
+      el.bsSummary.textContent = `读取书源失败: ${err}`;
     }
   }
 
@@ -531,98 +572,23 @@
     el.btnClose.addEventListener('click', () => winCmd('close'));
     invoke('plugin:window|is_maximized', { label: 'main' }).then(syncMaxButton).catch(() => {});
 
-    el.btnOpen.addEventListener('click', openFileDialog);
-    el.btnEmptyOpen.addEventListener('click', openFileDialog);
-    el.btnToc.addEventListener('click', () => {
-      el.tocPanel.hidden = !el.tocPanel.hidden;
-      el.btnToc.classList.toggle('active', !el.tocPanel.hidden);
-      if (!el.tocPanel.hidden) {
-        const active = state.tocItems[state.chapterIndex];
-        if (active) active.scrollIntoView({ block: 'nearest' });
-      }
-    });
+    el.btnOpen.addEventListener('click', importTxtDialog);
+    el.btnEmptyOpen.addEventListener('click', importTxtDialog);
+    el.btnShelf.addEventListener('click', () => toggleLeftPanel('shelf'));
+    el.btnSearch.addEventListener('click', () => toggleLeftPanel('search'));
+    el.btnToc.addEventListener('click', () => toggleLeftPanel('toc'));
+    el.btnTocClose.addEventListener('click', () => closeLeftPanel('toc'));
     el.btnTheme.addEventListener('click', () => {
       el.settingsPanel.hidden = !el.settingsPanel.hidden;
       el.btnTheme.classList.toggle('active', !el.settingsPanel.hidden);
-      if (!el.settingsPanel.hidden) refreshBookSources();
+      if (!el.settingsPanel.hidden) refreshBsSummary();
     });
     el.btnSettingsClose.addEventListener('click', () => {
       el.settingsPanel.hidden = true;
       el.btnTheme.classList.remove('active');
     });
-
-    el.btnBsImport.addEventListener('click', () => el.bsImportFile.click());
-    el.bsImportFile.addEventListener('change', async () => {
-      const file = el.bsImportFile.files && el.bsImportFile.files[0];
-      if (!file) return;
-      try {
-        const text = await file.text();
-        const summary = await invoke('bs_import_json', { text });
-        showToast(`书源导入完成：新增 ${summary.added}，更新 ${summary.updated}，移除 ${summary.removed}，共 ${summary.total} 个`);
-        refreshBookSources();
-      } catch (err) {
-        showToast(`书源导入失败: ${err}`);
-      } finally {
-        el.bsImportFile.value = '';
-      }
-    });
-
-    el.btnBsTest.addEventListener('click', async () => {
-      const source = el.bsTestSource.value;
-      const keyword = el.bsTestKeyword.value.trim();
-      if (!source) { showToast('请先导入书源'); return; }
-      if (!keyword) { showToast('请输入测试关键词'); return; }
-      el.bsTestOutput.hidden = false;
-      el.bsTestOutput.textContent = '搜索中…';
-      try {
-        const results = JSON.parse(await invoke('bs_call', {
-          params: { source, func: 'search', param: keyword }
-        }));
-        if (!Array.isArray(results) || results.length === 0) {
-          state.bsTestResults = [];
-          el.bsTestOutput.textContent = '搜索结果为空（0 条）';
-          return;
-        }
-        state.bsTestResults = results;
-        el.bsTestOutput.textContent = `搜索到 ${results.length} 条，点击结果加载详情与首章内容：\n` +
-          results.map((r, i) => `${i + 1}. ${r.bookTitle}（${r.bookAuthor || '未知作者'}）`).join('\n');
-      } catch (err) {
-        state.bsTestResults = [];
-        el.bsTestOutput.textContent = `搜索失败: ${err}`;
-      }
-    });
-
-    el.bsTestOutput.addEventListener('click', async (e) => {
-      const match = e.target.textContent && e.target.textContent.match(/^(\d+)\./);
-      if (!match || !state.bsTestResults) return;
-      const idx = Number(match[1]) - 1;
-      const book = state.bsTestResults[idx];
-      if (!book || state.bsLoading) return;
-      const source = el.bsTestSource.value;
-      state.bsLoading = true;
-      try {
-        el.bsTestOutput.textContent = `加载详情: ${book.bookUrl}`;
-        const details = JSON.parse(await invoke('bs_call', {
-          params: { source, func: 'getDetails', param: book.bookUrl }
-        }));
-        const chapters = details.chapterList || [];
-        if (chapters.length === 0) {
-          el.bsTestOutput.textContent = `详情加载成功，但章节列表为空`;
-          return;
-        }
-        el.bsTestOutput.textContent = `《${details.title || book.bookTitle}》 共 ${chapters.length} 章，加载首章内容…`;
-        const content = await invoke('bs_call', {
-          params: { source, func: 'getChapterContent', param: chapters[0].url }
-        });
-        el.bsTestOutput.textContent =
-          `《${details.title || book.bookTitle}》 ${chapters.length} 章\n` +
-          `首章《${chapters[0].title}》内容 ${content.length} 字符：\n` +
-          content.replace(/<[^>]+>/g, '').trim().slice(0, 300) + '…';
-      } catch (err) {
-        el.bsTestOutput.textContent = `加载失败: ${err}`;
-      } finally {
-        state.bsLoading = false;
-      }
+    el.btnBsManage.addEventListener('click', () => {
+      if (window.SourceUI) window.SourceUI.open();
     });
 
     el.btnFontDec.addEventListener('click', () => changeFontSize(-2));
@@ -660,9 +626,8 @@
     el.selectFont.addEventListener('change', () => { state.config.fontFamily = el.selectFont.value; applyConfig(); scheduleConfigSave(); });
 
     el.btnReset.addEventListener('click', () => {
-      const lastFile = state.config.lastFile;
-      const progress = state.config.progress;
-      state.config = { ...defaultConfig(), lastFile, progress };
+      const lastBookId = state.config.lastBookId;
+      state.config = { ...defaultConfig(), lastBookId };
       applyConfig();
       scheduleConfigSave();
       showToast('已恢复默认主题与排版');
@@ -674,7 +639,7 @@
         if (!dir) return;
         const path = await invoke('set_config_location', { dir });
         el.configPath.textContent = path;
-        showToast('配置保存位置已更改');
+        showToast('数据保存位置已更改');
       } catch (err) {
         showToast(`更改保存位置失败: ${err}`);
       }
@@ -797,12 +762,19 @@
     }, { passive: false });
 
     document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        if (window.SourceUI && window.SourceUI.isOpen()) {
+          window.SourceUI.close();
+          return;
+        }
+      }
       const tag = document.activeElement && document.activeElement.tagName;
       const typing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
       if (e.ctrlKey || e.metaKey) {
         const k = e.key.toLowerCase();
-        if (k === 'o') { e.preventDefault(); openFileDialog(); return; }
-        if (k === 'b') { e.preventDefault(); el.btnToc.click(); return; }
+        if (k === 'o') { e.preventDefault(); importTxtDialog(); return; }
+        if (k === 'b') { e.preventDefault(); toggleLeftPanel('toc'); return; }
+        if (k === 'f') { e.preventDefault(); toggleLeftPanel('search'); return; }
         if (k === '=' || k === '+') { e.preventDefault(); changeFontSize(2); return; }
         if (k === '-' || k === '_') { e.preventDefault(); changeFontSize(-2); return; }
         return;
@@ -813,6 +785,9 @@
       else if (e.key === 'Escape') {
         el.settingsPanel.hidden = true;
         el.btnTheme.classList.remove('active');
+        closeLeftPanel('toc');
+        closeLeftPanel('shelf');
+        closeLeftPanel('search');
       }
     });
 
@@ -828,24 +803,67 @@
       dragDepth = Math.max(0, dragDepth - 1);
       if (dragDepth === 0) el.dropMask.hidden = true;
     });
-    window.addEventListener('drop', async (e) => {
+    window.addEventListener('drop', (e) => {
       e.preventDefault();
       dragDepth = 0;
       el.dropMask.hidden = true;
       const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
       if (!file) return;
       if (!/\.txt$/i.test(file.name)) { showToast('仅支持 .txt 文件'); return; }
-      try {
-        openBook(await decodeDroppedFile(file));
-      } catch (err) {
-        showToast(`读取拖放文件失败: ${err}`);
-      }
+      importDroppedTxt(file);
     });
+  }
+
+  function initSubModules() {
+    if (window.ShelfUI) {
+      window.ShelfUI.init({
+        toast: showToast,
+        openBook: (id) => openBookById(id),
+        importTxt: importTxtDialog,
+        closePanel: closeLeftPanel,
+        currentBookId: () => (state.book ? state.book.id : null),
+        onBookRemoved: (id) => {
+          if (state.book && state.book.id === id) {
+            state.book = null;
+            state.chapters = [];
+            state.tocItems = [];
+            state.chapterSeq++;
+            el.chapter.hidden = true;
+            el.emptyState.hidden = false;
+            el.chapterTitle.textContent = '';
+            el.chapterBody.replaceChildren();
+            el.progressFill.style.width = '0%';
+            document.title = 'WReader';
+            if (window.SearchUI) window.SearchUI.onBookChanged(null);
+            if (state.config.lastBookId === id) {
+              state.config.lastBookId = null;
+              scheduleConfigSave();
+            }
+          }
+        },
+      });
+    }
+    if (window.SearchUI) {
+      window.SearchUI.init({
+        toast: showToast,
+        openBook: (id) => openBookById(id),
+        openBookAt: (bookId, chapterIdx, keyword) => openBookById(bookId, { chapter: chapterIdx, keyword }),
+        closePanel: closeLeftPanel,
+      });
+    }
+    if (window.SourceUI) {
+      window.SourceUI.init({
+        toast: showToast,
+        refreshBsSummary,
+        refreshShelf: () => window.ShelfUI && window.ShelfUI.refresh(),
+      });
+    }
   }
 
   async function init() {
     buildSettingsUi();
     bindEvents();
+    initSubModules();
     try {
       state.config = normalizeConfig(await invoke('load_config'));
     } catch (err) {
@@ -859,10 +877,11 @@
       const loc = await invoke('get_config_location');
       el.configPath.textContent = loc.path;
     } catch (e) {
-      el.configPath.textContent = `获取配置位置失败: ${e}`;
+      el.configPath.textContent = `获取数据位置失败: ${e}`;
     }
-    if (state.config.lastFile) {
-      await openFileByPath(state.config.lastFile);
+    refreshBsSummary();
+    if (state.config.lastBookId) {
+      await openBookById(state.config.lastBookId);
     }
   }
 

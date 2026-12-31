@@ -165,6 +165,7 @@ const HOST_SCRIPTS: &[(&str, &str)] = &[
     ("log", include_str!("../python/log.py")),
     ("SessionManager", include_str!("../python/SessionManager.py")),
     ("WebViewClient", include_str!("../python/WebViewClient.py")),
+    ("wreader_db", include_str!("../python/wreader_db.py")),
 ];
 
 /// 初始化内嵌 CPython 3.12，注入 wreader_bridge 与 Android 等价的宿主 Python 模块。
@@ -187,8 +188,13 @@ pub fn init_python() -> Result<(), String> {
         .unwrap_or_else(|_| {
             if dev_py_home.join("python.exe").exists() {
                 dev_py_home.clone()
+            } else if exe_dir.join("python312.dll").exists() {
+                // 单文件模式：启动器把运行时解压到 exe 同目录（python3.dll 必须与 exe 相邻才能被加载器解析）
+                exe_dir.clone()
+            } else if exe_dir.join("runtime").join("python312.dll").exists() {
+                // 兼容旧布局：运行时位于 runtime 子目录
+                exe_dir.join("runtime")
             } else {
-                // 单文件模式：启动器已把运行时解压到 exe 同目录
                 exe_dir.clone()
             }
         });

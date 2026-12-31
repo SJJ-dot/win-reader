@@ -79,7 +79,8 @@ fn main() {
         .map(|s| s.trim() == stamp)
         .unwrap_or(false)
         && dir.join("wreader-app.exe").is_file()
-        && dir.join("runtime").join("python312.dll").is_file();
+        && dir.join("python312.dll").is_file()
+        && dir.join("python3.dll").is_file();
 
     if !up_to_date {
         if let Err(e) = (|| -> Result<(), String> {
@@ -92,6 +93,7 @@ fn main() {
             }
             fs::rename(&app_tmp, &app_path).map_err(|e| format!("替换主程序失败: {e}"))?;
 
+            // 运行时必须解压到 exe 同目录：主程序在加载时即静态导入 python3.dll，Windows 只会从 exe 所在目录解析，不会等主程序设置 PATH
             extract_runtime_zip(dir)?;
             fs::write(&stamp_path, &stamp).map_err(|e| format!("写入标记失败: {e}"))?;
             Ok(())

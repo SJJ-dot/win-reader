@@ -462,8 +462,14 @@ def exec_script(script, func, arg=None, arg2=None):
         result = target(arg, arg2)
     else:
         result = target(arg)
-    if isinstance(result, dict):
-        json_str = json.dumps(result, ensure_ascii=False)
-    else:
-        json_str = result
-    return json_str
+    # 宿主只接受字符串：dict / list / 数字等一律转成 JSON 文本，None 视为空串
+    if isinstance(result, str):
+        return result
+    if result is None:
+        return ""
+    if isinstance(result, (bytes, bytearray)):
+        return bytes(result).decode("utf-8", errors="replace")
+    try:
+        return json.dumps(result, ensure_ascii=False)
+    except (TypeError, ValueError):
+        return str(result)

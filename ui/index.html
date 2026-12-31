@@ -5,16 +5,26 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>WReader</title>
   <link rel="stylesheet" href="./styles.css">
+  <script src="./shelf.js" defer></script>
+  <script src="./search.js" defer></script>
+  <script src="./sources.js" defer></script>
   <script src="./app.js" defer></script>
 </head>
 <body>
   <div id="app">
     <header class="toolbar" data-tauri-drag-region>
       <div class="toolbar-group">
+        <button id="btn-shelf" class="tool-btn icon-only" title="书架" aria-label="书架">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4v15M8.5 4v15M12.8 4.6l3.6-1.1 3.9 14.9M3 20h18"/></svg>
+        </button>
+        <button id="btn-search" class="tool-btn icon-only" title="搜索 (Ctrl+F)" aria-label="搜索">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.3-4.3"/></svg>
+        </button>
+        <span class="divider"></span>
         <button id="btn-toc" class="tool-btn icon-only" title="目录 (Ctrl+B)" aria-label="目录">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
         </button>
-        <button id="btn-open" class="tool-btn icon-only" title="打开 TXT (Ctrl+O)" aria-label="打开 TXT">
+        <button id="btn-open" class="tool-btn icon-only" title="导入 TXT (Ctrl+O)" aria-label="导入 TXT">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
         </button>
       </div>
@@ -45,10 +55,11 @@
     </header>
 
     <div class="workspace">
-      <aside id="toc-panel" class="toc-panel" hidden>
+      <aside id="toc-panel" class="toc-panel side-panel" hidden>
         <div class="panel-header">
           <strong>目录</strong>
           <span id="toc-count" class="muted"></span>
+          <button id="btn-toc-close" class="close-btn" aria-label="关闭">×</button>
         </div>
         <div class="toc-search">
           <input id="toc-filter" type="search" placeholder="筛选章节…" autocomplete="off">
@@ -56,12 +67,43 @@
         <div id="toc-list" class="toc-list" role="list"></div>
       </aside>
 
+      <aside id="shelf-panel" class="shelf-panel side-panel" hidden>
+        <div class="panel-header">
+          <strong>书架</strong>
+          <span id="shelf-count" class="muted"></span>
+          <button id="shelf-close" class="close-btn" aria-label="关闭">×</button>
+        </div>
+        <div class="shelf-toolbar">
+          <button id="shelf-import" class="mini-btn primary">导入本地 TXT</button>
+          <button id="shelf-refresh" class="mini-btn">刷新</button>
+        </div>
+        <div id="shelf-list" class="shelf-list"></div>
+      </aside>
+
+      <aside id="search-panel" class="search-panel side-panel" hidden>
+        <div class="panel-header">
+          <strong>搜索</strong>
+          <button id="search-close" class="close-btn" aria-label="关闭">×</button>
+        </div>
+        <div class="search-bar">
+          <input id="search-input" type="search" placeholder="搜索书名、作者或正文…" autocomplete="off">
+        </div>
+        <div class="search-scope-row">
+          <label for="search-scope" class="muted small">范围</label>
+          <select id="search-scope">
+            <option value="all">全部书籍</option>
+          </select>
+        </div>
+        <div id="search-summary" class="muted small search-summary"></div>
+        <div id="search-results" class="search-results"></div>
+      </aside>
+
       <div class="reader-wrap">
       <main id="reader" class="reader" tabindex="0">
         <div id="empty-state" class="empty-state">
           <div class="empty-icon">W</div>
           <h2>打开 TXT 小说开始阅读</h2>
-          <p>支持 UTF-8 / UTF-16 / GBK(GB18030) 编码，自动解析章节目录</p>
+          <p>支持 UTF-8 / UTF-16 / GBK(GB18030) 编码，导入时自动解析章节并存入书架</p>
           <button id="btn-empty-open" class="cta-btn">选择 TXT 文件</button>
           <p class="muted small">也可以直接把 .txt 文件拖进窗口</p>
         </div>
@@ -133,31 +175,19 @@
           </section>
 
           <section class="settings-section">
-            <h3>配置文件</h3>
+            <h3>书源</h3>
+            <p id="bs-summary" class="muted small">暂无书源</p>
+            <button id="btn-bs-manage" class="reset-btn">书源管理</button>
+          </section>
+
+          <section class="settings-section">
+            <h3>数据存储</h3>
             <p id="config-path" class="muted small"></p>
             <div class="config-actions">
               <button id="btn-config-dir" class="reset-btn">更改保存位置…</button>
               <button id="btn-config-reset" class="reset-btn">恢复默认</button>
             </div>
-            <p class="muted small">默认保存在程序同目录（便携模式）</p>
-          </section>
-
-          <section class="settings-section">
-            <h3>书源管理</h3>
-            <div class="config-actions">
-              <button id="btn-bs-import" class="reset-btn">导入书源 JSON</button>
-              <input id="bs-import-file" type="file" accept=".json,.gzip,.txt" hidden>
-            </div>
-            <ul id="bs-list" class="bs-list"></ul>
-            <div class="field">
-              <span>测试搜索</span>
-              <div class="config-actions">
-                <select id="bs-test-source" class="bs-select"></select>
-                <input id="bs-test-keyword" type="text" placeholder="关键词">
-                <button id="btn-bs-test" class="reset-btn">搜索</button>
-              </div>
-            </div>
-            <pre id="bs-test-output" class="muted small bs-output" hidden></pre>
+            <p class="muted small">配置项、书籍与书源统一保存在 SQLite 数据库文件中，默认位于程序同目录</p>
           </section>
 
           <section class="settings-section">
@@ -180,7 +210,7 @@
 
   </div>
   <div id="toast" class="toast" hidden></div>
-  <div id="drop-mask" class="drop-mask" hidden><div>松开以打开 TXT 文件</div></div>
+  <div id="drop-mask" class="drop-mask" hidden><div>松开以导入 TXT 到书架</div></div>
   <div id="update-dialog" class="update-dialog" hidden>
     <div class="update-card">
       <h3>发现新版本</h3>
@@ -190,6 +220,123 @@
       <div class="config-actions">
         <button id="btn-update-download" class="reset-btn">立即下载</button>
         <button id="btn-update-later" class="reset-btn">稍后再说</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 书源管理页面 -->
+  <div id="source-modal" class="modal-mask" hidden>
+    <div class="source-page" role="dialog" aria-label="书源管理">
+      <header class="source-header">
+        <strong>书源管理</strong>
+        <span id="src-count" class="muted small"></span>
+        <span class="spacer"></span>
+        <button id="src-close" class="close-btn" aria-label="关闭">×</button>
+      </header>
+
+      <!-- 列表视图 -->
+      <div id="src-view-list" class="source-body">
+        <div class="source-toolbar">
+          <button id="src-btn-import" class="primary-btn">导入书源</button>
+          <input id="src-import-file" type="file" accept=".json,.gzip,.txt" hidden>
+          <button id="src-btn-paste" class="mini-btn">粘贴 JSON 导入</button>
+          <button id="src-btn-new" class="mini-btn">新建书源</button>
+          <span class="spacer"></span>
+          <input id="src-filter" type="search" placeholder="筛选名称 / 分组 / 网址…" autocomplete="off">
+        </div>
+        <div class="src-list-head">
+          <span class="src-col-enable">启用</span>
+          <span class="src-col-main">书源</span>
+          <span class="src-col-ops">操作</span>
+        </div>
+        <div id="src-list" class="src-list"></div>
+        <div id="src-empty" class="src-empty muted" hidden>暂无书源。可点击「导入书源」选择 JSON 文件，或「新建书源」手动编写脚本。</div>
+      </div>
+
+      <!-- 编辑视图 -->
+      <div id="src-view-edit" class="source-body" hidden>
+        <div class="source-toolbar">
+          <button id="src-edit-back" class="mini-btn">← 返回列表</button>
+          <strong id="src-edit-title">新建书源</strong>
+          <span class="spacer"></span>
+          <label class="src-check"><input id="src-f-enable" type="checkbox" checked> 启用</label>
+        </div>
+        <div class="src-edit-scroll">
+          <div class="src-form-grid">
+            <label class="src-field">
+              <span>名称 *</span>
+              <input id="src-f-name" type="text" placeholder="书源唯一名称" autocomplete="off">
+            </label>
+            <label class="src-field">
+              <span>分组</span>
+              <input id="src-f-group" type="text" placeholder="如：默认书源" autocomplete="off">
+            </label>
+            <label class="src-field">
+              <span>网址</span>
+              <input id="src-f-website" type="text" placeholder="https://" autocomplete="off">
+            </label>
+            <label class="src-field">
+              <span>请求间隔 (ms，-1 表示不限)</span>
+              <input id="src-f-delay" type="number" min="-1" step="50" value="-1">
+            </label>
+            <label class="src-field src-field-wide">
+              <span>备注</span>
+              <input id="src-f-comment" type="text" placeholder="备注说明" autocomplete="off">
+            </label>
+          </div>
+          <label class="src-field src-field-js">
+            <span>书源脚本（Python，需实现 search / getDetails / getChapterContent）</span>
+            <textarea id="src-f-js" spellcheck="false" autocomplete="off"></textarea>
+          </label>
+          <p class="muted small">search(query) 返回书籍数组；getDetails(url) 返回含 chapterList 的详情；getChapterContent(url) 返回章节正文。</p>
+        </div>
+        <div class="src-edit-footer">
+          <button id="src-edit-cancel" class="mini-btn">取消</button>
+          <span class="spacer"></span>
+          <button id="src-edit-save-test" class="mini-btn">保存并测试</button>
+          <button id="src-edit-save" class="primary-btn">保存书源</button>
+        </div>
+      </div>
+
+      <!-- 单个书源测试页 -->
+      <div id="src-view-test" class="source-body" hidden>
+        <div class="source-toolbar">
+          <button id="src-test-back" class="mini-btn">← 返回列表</button>
+          <strong id="src-test-name"></strong>
+          <span id="src-test-tags" class="muted small"></span>
+          <span class="spacer"></span>
+          <input id="src-test-keyword" type="text" placeholder="输入测试关键词" autocomplete="off">
+          <button id="src-test-run" class="primary-btn">测试搜索</button>
+          <button id="src-test-abort" class="mini-btn danger" hidden>取消</button>
+        </div>
+        <div id="src-test-status" class="src-test-status muted small">输入关键词后点击「测试搜索」，会依次验证 search → getDetails → getChapterContent。</div>
+        <div class="src-test-scroll">
+          <section id="src-test-search-sec" class="src-test-sec" hidden>
+            <h4>① 搜索结果 <span id="src-test-search-count" class="muted small"></span></h4>
+            <div id="src-test-results" class="src-test-list"></div>
+          </section>
+          <section id="src-test-detail-sec" class="src-test-sec" hidden>
+            <h4>② 书籍详情 <span id="src-test-detail-meta" class="muted small"></span></h4>
+            <div id="src-test-detail" class="src-test-detail"></div>
+          </section>
+          <section id="src-test-content-sec" class="src-test-sec" hidden>
+            <h4>③ 章节正文 <span id="src-test-content-meta" class="muted small"></span></h4>
+            <pre id="src-test-content" class="src-test-content"></pre>
+          </section>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 粘贴导入弹窗 -->
+  <div id="paste-dialog" class="modal-mask" hidden>
+    <div class="paste-card">
+      <h3>粘贴书源 JSON 导入</h3>
+      <p class="muted small">支持 {"pySource":[…]} 或书源数组，也支持 base64 + gzip 文本</p>
+      <textarea id="paste-text" spellcheck="false" placeholder="在此粘贴书源 JSON…"></textarea>
+      <div class="config-actions">
+        <button id="paste-cancel" class="mini-btn">取消</button>
+        <button id="paste-ok" class="primary-btn">导入</button>
       </div>
     </div>
   </div>

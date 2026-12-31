@@ -10,14 +10,20 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 use tauri_plugin_dialog::DialogExt;
 
-#[macro_use]
 mod booksource;
 mod browser;
+mod db;
 mod python;
+mod shelf;
 
-use booksource::{bs_abort, bs_call, bs_delete, bs_import_json, bs_list, bs_source_count, bs_toggle};
-
-const MAX_FILE_SIZE: u64 = 150 * 1024 * 1024;
+use booksource::{
+    bs_abort, bs_call, bs_delete, bs_get, bs_import_json, bs_list, bs_save, bs_source_count,
+    bs_toggle,
+};
+use shelf::{
+    import_txt_content, import_txt_path, shelf_add_online, shelf_delete, shelf_get_book,
+    shelf_get_chapter, shelf_list, shelf_save_progress, shelf_search, shelf_update,
+};
 
 fn encode_post(data: &str, encoding: &str) -> Result<Vec<u8>, String> {
     let encoding = encoding_rs::Encoding::for_label(encoding.as_bytes())
@@ -25,16 +31,6 @@ fn encode_post(data: &str, encoding: &str) -> Result<Vec<u8>, String> {
     Ok(encoding.encode(data).0.into_owned())
 }
 const GITHUB_REPO: &str = "SJJ-dot/win-reader";
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct BookFile {
-    pub path: String,
-    pub title: String,
-    pub content: String,
-    pub encoding: String,
-    pub size: u64,
-}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -91,8 +87,12 @@ pub struct ReaderConfig {
     pub max_width: u32,
     pub page_padding: u32,
     pub font_family: String,
+    /// 旧版 JSON 配置遗留字段，仅用于迁移兼容
     pub last_file: Option<String>,
+    /// 旧版 JSON 配置遗留字段，仅用于迁移兼容
     pub progress: HashMap<String, ReadingProgress>,
+    /// 最后阅读的书籍 ID（存于 SQLite settings 表）
+    pub last_book_id: Option<i64>,
     pub window: Option<WindowBounds>,
 }
 
@@ -109,57 +109,10 @@ impl Default for ReaderConfig {
             font_family: String::new(),
             last_file: None,
             progress: HashMap::new(),
+            last_book_id: None,
             window: None,
         }
     }
-}
-
-fn normalize_text(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut prev_cr = false;
-    for ch in text.chars() {
-        match ch {
-            '\r' => {
-                if !prev_cr {
-                    out.push('\n');
-                }
-                prev_cr = true;
-            }
-            '\n' => {
-                if !prev_cr {
-                    out.push('\n');
-                }
-                prev_cr = false;
-            }
-            '\u{feff}' => {}
-            _ => {
-                prev_cr = false;
-                out.push(ch);
-            }
-        }
-    }
-    out
-}
-
-fn decode_txt(bytes: &[u8]) -> (String, &'static str) {
-    if bytes.starts_with(&[0xef, 0xbb, 0xbf]) {
-        let (cow, _, _) = encoding_rs::UTF_8.decode(&bytes[3..]);
-        return (normalize_text(&cow), "UTF-8 BOM");
-    }
-    if bytes.starts_with(&[0xff, 0xfe]) {
-        let (cow, _, _) = encoding_rs::UTF_16LE.decode(&bytes[2..]);
-        return (normalize_text(&cow), "UTF-16LE");
-    }
-    if bytes.starts_with(&[0xfe, 0xff]) {
-        let (cow, _, _) = encoding_rs::UTF_16BE.decode(&bytes[2..]);
-        return (normalize_text(&cow), "UTF-16BE");
-    }
-    let (cow, _, had_errors) = encoding_rs::UTF_8.decode(bytes);
-    if !had_errors {
-        return (normalize_text(&cow), "UTF-8");
-    }
-    let (cow, _, _) = encoding_rs::GB18030.decode(bytes);
-    (normalize_text(&cow), "GB18030/GBK")
 }
 
 fn exe_dir() -> Option<PathBuf> {
@@ -203,7 +156,7 @@ pub(crate) fn resolve_config_dir(app: &AppHandle) -> Result<PathBuf, String> {
         .map_err(|e| format!("无法获取配置目录: {e}"))
 }
 
-/// 配置文件名跟随 exe 文件名：wreader.exe -> wreader_config.json
+/// 旧版 JSON 配置文件名跟随 exe 文件名：wreader.exe -> wreader_config.json（仅迁移时读取）
 fn config_file_name() -> String {
     std::env::current_exe()
         .ok()
@@ -212,16 +165,53 @@ fn config_file_name() -> String {
         .unwrap_or_else(|| "config.json".into())
 }
 
-fn config_path(app: &AppHandle) -> Result<PathBuf, String> {
+/// SQLite 数据库文件名跟随 exe 文件名：wreader.exe -> wreader.db
+fn db_file_name() -> String {
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.file_stem().map(|s| s.to_string_lossy().into_owned()))
+        .map(|stem| format!("{stem}.db"))
+        .unwrap_or_else(|| "wreader.db".into())
+}
+
+fn db_path(app: &AppHandle) -> Result<PathBuf, String> {
     let dir = resolve_config_dir(app)?;
-    fs::create_dir_all(&dir).map_err(|e| format!("无法创建配置目录: {e}"))?;
-    Ok(dir.join(config_file_name()))
+    fs::create_dir_all(&dir).map_err(|e| format!("无法创建数据目录: {e}"))?;
+    Ok(dir.join(db_file_name()))
+}
+
+/// 启动时初始化 SQLite，并把旧版 JSON 配置 / 书源文件迁移进数据库
+fn init_storage(app: &AppHandle) -> Result<(), String> {
+    let path = db_path(app)?;
+    db::init(&path.to_string_lossy())?;
+    let migrated = db::get_setting("migrated").map(|v| v == "true").unwrap_or(false);
+    if !migrated {
+        let dir = resolve_config_dir(app)?;
+        let mut legacy_candidates = vec![dir.join(config_file_name()), dir.join("config.json")];
+        if let Ok(legacy_dir) = app.path().app_config_dir() {
+            legacy_candidates.push(legacy_dir.join("config.json"));
+        }
+        let mut cfg_text = String::new();
+        for cand in legacy_candidates {
+            if let Ok(text) = fs::read_to_string(&cand) {
+                if !text.trim().is_empty() {
+                    cfg_text = text;
+                    break;
+                }
+            }
+        }
+        let bs_text = fs::read_to_string(dir.join("booksource.json")).unwrap_or_default();
+        let items_json = booksource::normalize_legacy_sources(&bs_text);
+        let summary = db::migrate(&cfg_text, &items_json)?;
+        eprintln!("[db] 旧数据迁移完成: {summary}");
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ConfigLocation {
-    /// 配置文件完整路径
+    /// 数据库文件完整路径
     pub path: String,
     /// 是否为用户自定义位置
     pub custom: bool,
@@ -242,32 +232,6 @@ async fn pick_txt_file(app: AppHandle) -> Result<Option<String>, String> {
 }
 
 #[tauri::command]
-fn read_txt_file(path: String) -> Result<BookFile, String> {
-    let file_path = PathBuf::from(&path);
-    let meta = fs::metadata(&file_path).map_err(|e| format!("无法读取文件: {e}"))?;
-    if !meta.is_file() {
-        return Err("所选路径不是文件".into());
-    }
-    if meta.len() > MAX_FILE_SIZE {
-        return Err("文件超过 150 MB，暂不支持打开".into());
-    }
-    let bytes = fs::read(&file_path).map_err(|e| format!("无法读取文件: {e}"))?;
-    let title = file_path
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("未命名")
-        .to_string();
-    let (content, encoding) = decode_txt(&bytes);
-    Ok(BookFile {
-        path,
-        title,
-        content,
-        encoding: encoding.to_string(),
-        size: meta.len(),
-    })
-}
-
-#[tauri::command]
 async fn pick_config_dir(app: AppHandle) -> Result<Option<String>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let picked = app.dialog().file().blocking_pick_folder();
@@ -279,7 +243,7 @@ async fn pick_config_dir(app: AppHandle) -> Result<Option<String>, String> {
 
 #[tauri::command]
 fn get_config_location(app: AppHandle) -> Result<ConfigLocation, String> {
-    let path = config_path(&app)?;
+    let path = db_path(&app)?;
     let custom = pointer_path(&app).map(|p| p.exists()).unwrap_or(false);
     Ok(ConfigLocation {
         path: path.to_string_lossy().into_owned(),
@@ -287,10 +251,12 @@ fn get_config_location(app: AppHandle) -> Result<ConfigLocation, String> {
     })
 }
 
-/// dir 为 None 时恢复默认（exe 同目录）
+/// dir 为 None 时恢复默认（exe 同目录）；切换位置时把 SQLite 数据库文件整体迁移过去
 #[tauri::command]
 fn set_config_location(app: AppHandle, dir: Option<String>) -> Result<String, String> {
-    let old_path = config_path(&app)?;
+    let old_path = db_path(&app)?;
+    let ptr = pointer_path(&app);
+    let prev_ptr: Option<String> = ptr.as_ref().and_then(|p| fs::read_to_string(p).ok());
     let target_dir = match dir.as_deref().map(str::trim) {
         Some(d) if !d.is_empty() => {
             let target = PathBuf::from(d);
@@ -298,14 +264,14 @@ fn set_config_location(app: AppHandle, dir: Option<String>) -> Result<String, St
             if !dir_writable(&target) {
                 return Err("目标目录不可写".into());
             }
-            let ptr = pointer_path(&app).ok_or("无法获取程序目录")?;
-            fs::write(&ptr, target.to_string_lossy().as_bytes())
+            let ptr = ptr.as_ref().ok_or("无法获取程序目录")?;
+            fs::write(ptr, target.to_string_lossy().as_bytes())
                 .map_err(|e| format!("无法写入位置记录: {e}"))?;
             target
         }
         _ => {
-            if let Some(ptr) = pointer_path(&app) {
-                let _ = fs::remove_file(&ptr);
+            if let Some(ptr) = ptr.as_ref() {
+                let _ = fs::remove_file(ptr);
             }
             let exe = exe_dir().ok_or("无法获取程序目录")?;
             if !dir_writable(&exe) {
@@ -314,55 +280,71 @@ fn set_config_location(app: AppHandle, dir: Option<String>) -> Result<String, St
             exe
         }
     };
-    let new_path = target_dir.join(config_file_name());
-    if old_path != new_path && old_path.exists() {
-        fs::copy(&old_path, &new_path).map_err(|e| format!("配置迁移失败: {e}"))?;
-        let _ = fs::remove_file(&old_path);
+    let new_path = target_dir.join(db_file_name());
+    if old_path == new_path {
+        return Ok(new_path.to_string_lossy().into_owned());
     }
+    // 先关闭连接释放文件句柄，再移动数据库文件
+    let _ = db::close();
+    let mut move_err: Option<String> = None;
+    if old_path.exists() {
+        if fs::rename(&old_path, &new_path).is_err() {
+            if let Err(e) = fs::copy(&old_path, &new_path) {
+                move_err = Some(format!("数据库迁移失败: {e}"));
+            }
+        }
+    }
+    if let Some(err) = move_err {
+        // 迁移失败：恢复位置指针并重新打开原数据库
+        if let Some(p) = ptr.as_ref() {
+            match &prev_ptr {
+                Some(text) => {
+                    let _ = fs::write(p, text.as_bytes());
+                }
+                None => {
+                    let _ = fs::remove_file(p);
+                }
+            }
+        }
+        let _ = db::init(&old_path.to_string_lossy());
+        return Err(err);
+    }
+    let _ = fs::remove_file(&old_path);
+    for suffix in ["-wal", "-shm", "-journal"] {
+        let mut os = old_path.as_os_str().to_os_string();
+        os.push(suffix);
+        let _ = fs::remove_file(PathBuf::from(os));
+    }
+    db::init(&new_path.to_string_lossy())?;
     Ok(new_path.to_string_lossy().into_owned())
 }
 
 #[tauri::command]
-fn load_config(app: AppHandle) -> Result<ReaderConfig, String> {
-    let path = config_path(&app)?;
-    if !path.exists() {
-        // 兼容旧版：迁移同目录下的 config.json 与 AppData 旧位置
-        let mut legacy: Option<PathBuf> = path
-            .parent()
-            .map(|d| d.join("config.json"))
-            .filter(|p| p.exists());
-        if legacy.is_none() {
-            if let Ok(legacy_dir) = app.path().app_config_dir() {
-                let appdata_cfg = legacy_dir.join("config.json");
-                if appdata_cfg.exists() {
-                    legacy = Some(appdata_cfg);
-                }
-            }
-        }
-        if let Some(src) = legacy {
-            let _ = fs::copy(&src, &path);
-        }
-        if !path.exists() {
-            return Ok(ReaderConfig::default());
-        }
-    }
-    let text = fs::read_to_string(&path).map_err(|e| format!("无法读取配置: {e}"))?;
-    Ok(serde_json::from_str(&text).unwrap_or_default())
+fn load_config(_app: AppHandle) -> Result<ReaderConfig, String> {
+    let text = db::get_settings()?;
+    let value: serde_json::Value =
+        serde_json::from_str(&text).unwrap_or_else(|_| serde_json::json!({}));
+    Ok(serde_json::from_value(value).unwrap_or_default())
 }
 
 #[tauri::command]
-fn save_config(app: AppHandle, config: ReaderConfig) -> Result<(), String> {
-    let path = config_path(&app)?;
-    let json = serde_json::to_string_pretty(&config).map_err(|e| format!("配置序列化失败: {e}"))?;
-    fs::write(&path, json).map_err(|e| format!("无法保存配置: {e}"))
+fn save_config(_app: AppHandle, config: ReaderConfig) -> Result<(), String> {
+    let mut value = serde_json::to_value(&config).map_err(|e| format!("配置序列化失败: {e}"))?;
+    if let Some(obj) = value.as_object_mut() {
+        // 进度存在 books 表，窗口位置只由后端维护，均不随配置覆盖
+        obj.remove("progress");
+        obj.remove("lastFile");
+        obj.remove("window");
+    }
+    db::set_settings(&value.to_string())
 }
 
 /// 窗口以隐藏方式创建，恢复上次位置后再显示，避免先出现默认位置再跳动的闪烁
 fn restore_window_bounds(app: &AppHandle) {
     let Some(win) = app.get_webview_window("main") else { return };
-    if let Ok(path) = config_path(app) {
-        if let Ok(text) = fs::read_to_string(&path) {
-            if let Ok(cfg) = serde_json::from_str::<ReaderConfig>(&text) {
+    if let Ok(text) = db::get_settings() {
+        if let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) {
+            if let Ok(cfg) = serde_json::from_value::<ReaderConfig>(value) {
                 if let Some(b) = cfg.window {
                     if b.maximized {
                         let _ = win.maximize();
@@ -379,22 +361,17 @@ fn restore_window_bounds(app: &AppHandle) {
 
 fn save_window_bounds(app: &AppHandle) {
     let Some(win) = app.get_webview_window("main") else { return };
-    let Ok(path) = config_path(app) else { return };
-    let mut cfg: ReaderConfig = fs::read_to_string(&path)
-        .ok()
-        .and_then(|t| serde_json::from_str(&t).ok())
-        .unwrap_or_default();
     let maximized = win.is_maximized().unwrap_or(false);
     if let (Ok(pos), Ok(size)) = (win.outer_position(), win.inner_size()) {
-        cfg.window = Some(WindowBounds {
+        let bounds = WindowBounds {
             x: pos.x,
             y: pos.y,
             width: size.width,
             height: size.height,
             maximized,
-        });
-        if let Ok(json) = serde_json::to_string_pretty(&cfg) {
-            let _ = fs::write(&path, json);
+        };
+        if let Ok(json) = serde_json::to_string(&serde_json::json!({ "window": bounds })) {
+            let _ = db::set_settings(&json);
         }
     }
 }
@@ -858,6 +835,9 @@ pub fn run() {
             if let Err(e) = python::init_python() {
                 eprintln!("[python] {e}");
             }
+            if let Err(e) = init_storage(app.handle()) {
+                eprintln!("[db] {e}");
+            }
             restore_window_bounds(app.handle());
             cleanup_after_update();
             Ok(())
@@ -882,14 +862,25 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             py_exec_script,
             bs_list,
+            bs_get,
+            bs_save,
             bs_import_json,
             bs_toggle,
             bs_delete,
             bs_call,
             bs_abort,
             bs_source_count,
+            shelf_add_online,
+            import_txt_path,
+            import_txt_content,
+            shelf_list,
+            shelf_get_book,
+            shelf_get_chapter,
+            shelf_delete,
+            shelf_update,
+            shelf_save_progress,
+            shelf_search,
             pick_txt_file,
-            read_txt_file,
             load_config,
             save_config,
             pick_config_dir,
